@@ -12,6 +12,7 @@
 #include <TROOT.h>
 #include <TStyle.h>
 #include <TH1.h>
+#include <TF1.h>
 #include <algorithm>
 #include <fstream>
 #include <iomanip>
@@ -136,7 +137,7 @@ void drawHeading(TString heading, double size)
 // Connected curves and systematic bands; baseline bars are optional.
 void drawPlot(const vector<TGraphAsymmErrors*>& stat, const vector<TGraphAsymmErrors*>& syst,
               const vector<TString>& labels, TString heading, const char* xTitle, const char* yTitle,
-              TString filename, bool logx=false, bool drawPoints=true)
+              TString filename, bool logx=false, bool drawPoints=true, bool starTrend=false)
 {
   if(!makePlots) return;
   double xmin=1.e30, xmax=-1.e30, ymin=1.e30, ymax=-1.e30;
@@ -147,12 +148,20 @@ void drawPlot(const vector<TGraphAsymmErrors*>& stat, const vector<TGraphAsymmEr
     ymax=max(ymax,y+(showStatErrors ? max(stat[i]->GetErrorYhigh(j),syst[i]->GetErrorYhigh(j)) : syst[i]->GetErrorYhigh(j)));
   }
   if(xmin>xmax) return;
-  double dx=max(.01,.08*(xmax-xmin)), span=max(.05,ymax-ymin);
+  double dx=max(.01,.08*(xmax-xmin));
+  double xlow=logx ? xmin/1.15 : xmin-dx, xhigh=logx ? xmax*1.15 : xmax+dx;
+  bool drawSTAR=starTrend && comparewithSTAR;
+  TF1 starCurve("star_alpha_trend",starAlphaTrendFormula,xlow,xhigh);
+  if(drawSTAR) {
+    ymin=min(ymin,starCurve.Eval(xhigh)); ymax=max(ymax,starCurve.Eval(xlow));
+    starCurve.SetLineColor(kBlack); starCurve.SetLineStyle(7); starCurve.SetLineWidth(3); starCurve.SetNpx(500);
+  }
+  double span=max(.05,ymax-ymin);
   double upper=labels.size()>2 ? .55 : .36;
   TCanvas canvas("final_plot_FFT", "", 1000,750);
   canvas.SetLeftMargin(.13); canvas.SetRightMargin(.035); canvas.SetBottomMargin(.14); canvas.SetTopMargin(.035);
   canvas.SetTicks(1,1); canvas.SetLogx(logx);
-  auto* frame=canvas.DrawFrame(logx ? xmin/1.15 : xmin-dx,ymin-.12*span,logx ? xmax*1.15 : xmax+dx,ymax+upper*span);
+  auto* frame=canvas.DrawFrame(xlow,ymin-.12*span,xhigh,ymax+upper*span);
   frame->SetTitle(Form(";%s;%s",xTitle,yTitle));
   for(TAxis* axis : {frame->GetXaxis(),frame->GetYaxis()}) {
     axis->SetTitleSize(.052); axis->SetLabelSize(.042); axis->SetTitleOffset(1.15);
@@ -160,7 +169,7 @@ void drawPlot(const vector<TGraphAsymmErrors*>& stat, const vector<TGraphAsymmEr
   frame->GetXaxis()->SetNdivisions(505);
   if(logx) { frame->GetXaxis()->SetMoreLogLabels(); frame->GetXaxis()->SetNoExponent(); }
   int columns=labels.size()>5 ? 4 : 1;
-  double height=.050*((labels.size()+columns-1)/columns);
+  double height=.050*((labels.size()+drawSTAR+columns-1)/columns);
   TLegend legend(frameX(columns>1 ? .07 : .59),frameY(.87-height),frameX(.965),frameY(.87));
   legend.SetBorderSize(1); legend.SetFillColor(kWhite); legend.SetLineColor(kGray+1); legend.SetTextSize(.027);
   legend.SetNColumns(columns);
@@ -178,6 +187,7 @@ void drawPlot(const vector<TGraphAsymmErrors*>& stat, const vector<TGraphAsymmEr
     if(drawPoints) stat[i]->Draw(showStatErrors ? "LPZ SAME" : "LPX SAME");
     legend.AddEntry(drawPoints ? stat[i] : syst[i],labels[i],drawPoints ? "lp" : "f");
   }
+  if(drawSTAR) { starCurve.Draw("L SAME"); legend.AddEntry(&starCurve,"STAR trend","l"); }
   legend.Draw(); drawHeading(heading,26.);
   canvas.SaveAs(filename+".png"); canvas.SaveAs(filename+".pdf");
 }
@@ -282,6 +292,7 @@ int main(int argc, char** argv)
   gROOT->SetBatch(true); gStyle->SetOptStat(0); gStyle->SetOptTitle(0);
   cout << "Plot display: systematic bands; baseline error bars " << (showStatErrors ? "shown" : "hidden")
        << ". Baseline uncertainties remain in the ROOT graphs and tables.\n";
+  cout << "STAR alpha trend " << (comparewithSTAR ? "enabled: " : "disabled: ") << starAlphaTrendFormula << "; sqrt(sNN) in GeV.\n";
   TFile output(outputName,"RECREATE");
   if(output.IsZombie()) return 1;
   TString outputStem=outputName; outputStem.Resize(outputStem.Length()-9);
@@ -464,7 +475,7 @@ int main(int argc, char** argv)
   drawRadii(energyStat+1,energySyst+1,mtLabels,"UrQMD Au+Au, 0-10%, FFT",plotDir+"/sNN_radii_FFT",true);
   for(int p=0; p<NPAR; ++p) {
     if(p==0 || p==4) drawPlot(energyStat[p],energySyst[p],mtLabels,"UrQMD Au+Au, 0-10%, FFT",
-                             "#sqrt{s_{NN}} [GeV]",titles[p],plotDir+"/sNN_"+parameters[p]+"_FFT",true);
+                             "#sqrt{s_{NN}} [GeV]",titles[p],plotDir+"/sNN_"+parameters[p]+"_FFT",true,true,p==4);
     for(auto* graph : energyStat[p]) delete graph;
     for(auto* graph : energySyst[p]) delete graph;
   }
@@ -479,6 +490,7 @@ int main(int argc, char** argv)
   TParameter<int>("fft_systematics_complete",!incomplete).Write();
   TParameter<int>("fft_systematics_points",accepted).Write();
   TParameter<int>("fft_show_baseline_errors",showStatErrors).Write();
+  TParameter<int>("fft_compare_with_STAR",comparewithSTAR).Write();
   output.Close(); if(drho) { drho->Close(); delete drho; }
   cout << "Wrote " << accepted << " complete kT/energy points to " << outputName << "; table: " << tableName << endl;
   cout << "Graph tables: " << outputStem << "_graphs_FFT.txt; percent summary: " << outputStem << "_percent_breakdown_FFT.csv and _percent_table_FFT.tex\n";

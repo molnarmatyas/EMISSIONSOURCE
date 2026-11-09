@@ -66,7 +66,8 @@ No missing variation is silently counted as zero systematic uncertainty.
 - `header_for_all_emissionsource.h`: FFT switch, grid size, spatial range and
   per-kT C(q) fit limits (`fftQmaxFit`), fit-range scales and grid variations.
   `ikt_indices_to_plot` selects kT bins for energy figures in both final plotters
-  and the comparison (currently `{0, 4}`). Rebuild after editing.
+  and the comparison (currently `{0, 4}`). `comparewithSTAR` controls the STAR
+  alpha trend in all three plotters. Rebuild after editing.
 - `pair_source_tree.h`: branch variables and `SetBranchAddress` calls only.
 - `transform_fft.cc`: settings, tree-to-TH3D loop, normalization, FFT, output,
   in that order inside `main`.
@@ -326,6 +327,16 @@ Titles and framed legends sit inside the plotting area, and the three radius
 frames touch at their shared boundaries. Multi-energy legends use more columns
 to leave the curves visible. Explanations of the uncertainty convention are
 kept in this README and the program log rather than printed across each figure.
+
+The common header's `comparewithSTAR=true` switch adds the same analytic STAR
+reference used by the D(rho) plotter to the alpha-versus-energy figures in all
+three final plotters, including the method comparison. It draws
+`alpha = 0.85 + sqrt(sNN)^(-0.14)`, with collision energy in GeV. The FFT and
+comparison figures use a black dashed line labelled "STAR trend". This is the
+existing empirical trend, not individual experimental measurements or a new fit. Other parameter and mT/kT
+figures are unaffected. Set the switch to `false` to hide it, then rebuild the
+two FFT plotting executables (the D(rho) ROOT macro reads the header directly).
+The overlay does not change any numerical results or uncertainty tables.
 
 Each ROOT graph's object name agrees with its file key, and its axes carry
 the quantity and units. The final calculator consumes the already scaled

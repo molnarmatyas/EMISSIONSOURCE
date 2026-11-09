@@ -7,7 +7,7 @@
 FFTmethod=true # true: signed pair trees -> FFT -> C(q) fits; false: original D(rho) workflow
 do_conversion=false # whether to convert from .f19 to root tree files
 do_analysis=false
-do_transform=true # FFT only; false reuses C(q) files already in analysed/
+do_transform=false # FFT only; false reuses C(q) files already in analysed/
 do_fitting=true # fit C(q) in FFT mode, otherwise run the original Levy fits
 FFT_systematics=true # FFT: all three qLCMS cuts, two fit-range and two grid variations
 do_final_plots=true # FFT: combine systematics and draw the final parameter plots

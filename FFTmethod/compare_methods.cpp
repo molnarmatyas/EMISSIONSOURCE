@@ -11,6 +11,7 @@
 #include <TROOT.h>
 #include <TStyle.h>
 #include <TH1.h>
+#include <TF1.h>
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
@@ -145,7 +146,7 @@ void writeSeries(Series& series, TString name, const char* xTitle, const char* y
 
 // One common y range is calculated from every panel, including error extents.
 void drawPanels(vector<Panel>& panels, TString name, TString heading, const char* xTitle,
-                double xmin, double xmax, bool energyAxis, TString plotDir)
+                double xmin, double xmax, bool energyAxis, TString plotDir, bool starTrend=false)
 {
   double ymin=1.e30,ymax=-1.e30;
   for(auto& panel : panels) for(auto& s : panel.series) for(int i=0; i<s.points.GetN(); ++i) {
@@ -154,7 +155,13 @@ void drawPanels(vector<Panel>& panels, TString name, TString heading, const char
     ymax=max(ymax,y+max(showStatErrors ? s.points.GetErrorYhigh(i) : 0.,s.band.GetErrorYhigh(i)));
   }
   if(ymin>ymax) return;
-  double dy=max(.03,ymax-ymin); ymin-=.08*dy; ymax+=.40*dy;
+  bool drawSTAR=starTrend && comparewithSTAR;
+  TF1 starCurve("star_alpha_trend",starAlphaTrendFormula,xmin,xmax);
+  if(drawSTAR) {
+    ymin=min(ymin,starCurve.Eval(xmax)); ymax=max(ymax,starCurve.Eval(xmin));
+    starCurve.SetLineColor(kBlack); starCurve.SetLineStyle(7); starCurve.SetLineWidth(3); starCurve.SetNpx(500);
+  }
+  double dy=max(.03,ymax-ymin); ymin-=.08*dy; ymax+=(drawSTAR ? .55 : .40)*dy;
   int n=panels.size();
   TCanvas canvas(name,"",n==1 ? 900 : 1550,680);
   for(int p=0; p<n; ++p) {
@@ -171,6 +178,7 @@ void drawPanels(vector<Panel>& panels, TString name, TString heading, const char
       axis->SetTitleSize(27); axis->SetLabelSize(n==3 ? 20 : 23); axis->SetTitleOffset(1.25);
     }
     frame->GetYaxis()->SetTitleOffset(n==3 ? 1.45 : 1.25);
+    if(drawSTAR) frame->GetYaxis()->CenterTitle();
     if(p>0) frame->GetYaxis()->SetLabelSize(0.);
     if(!energyAxis) frame->GetXaxis()->SetNdivisions(505);
     if(energyAxis) { frame->GetXaxis()->SetMoreLogLabels(); frame->GetXaxis()->SetNoExponent(); }
@@ -182,6 +190,7 @@ void drawPanels(vector<Panel>& panels, TString name, TString heading, const char
       series.band.Draw(series.band.GetN()>1 ? "3 SAME" : "2 SAME");
     for(auto& series : panels[p].series) if(series.points.GetN()>0)
       series.points.Draw(showStatErrors ? "LPZ SAME" : "LPX SAME");
+    if(drawSTAR) starCurve.Draw("L SAME");
     double left=pad->GetLeftMargin(),width=1.-left-pad->GetRightMargin();
     auto x=[&](double value){return left+value*width;};
     auto y=[&](double value){return pad->GetBottomMargin()+value*(1.-pad->GetBottomMargin()-pad->GetTopMargin());};
@@ -195,7 +204,7 @@ void drawPanels(vector<Panel>& panels, TString name, TString heading, const char
     // The middle radius panel has room for one shared legend.
     if((n==1 || p==1) && panels[p].series.size()>1) {
       bool grouped=energyAxis && panels[p].series.front().kt>=0;
-      auto* legend=new TLegend(x(.04),y(grouped ? .75 : .80),x(.97),y(.90));
+      auto* legend=new TLegend(x(.04),y((grouped ? .75 : .80)-(drawSTAR ? .05 : 0.)),x(.97),y(.90));
       legend->SetFillColor(kWhite); legend->SetFillStyle(1001); legend->SetBorderSize(1);
       legend->SetLineColor(kGray+1); legend->SetLineWidth(1); legend->SetTextFont(43); legend->SetTextSize(n==1 ? 20 : 17);
       legend->SetNColumns(2);
@@ -209,6 +218,7 @@ void drawPanels(vector<Panel>& panels, TString name, TString heading, const char
         }
         legend->AddEntry(&series.band,entry,"lfp");
       }
+      if(drawSTAR) legend->AddEntry(&starCurve,"STAR trend","l");
       legend->Draw();
     }
     TString label=panels[p].label; label.ReplaceAll(" [fm]","");
@@ -309,6 +319,7 @@ int main(int argc,char** argv)
   cout << "Plot display: connected systematic bands; baseline bars " << (showStatErrors ? "shown" : "hidden")
        << "; stored graph errors and CSV values are retained.\n"
        << "Derived uncertainties use independent-radius propagation. Normalization overlays use the original source/correlation fit amplitudes.\n";
+  cout << "STAR alpha trend " << (comparewithSTAR ? "enabled: " : "disabled: ") << starAlphaTrendFormula << "; sqrt(sNN) in GeV.\n";
   for(TString folder : {TString(gSystem->DirName(outputName)),plotDir})
     if(gSystem->AccessPathName(folder) && gSystem->mkdir(folder,true)!=0) { cerr << "Cannot create " << folder << endl; return 1; }
   gROOT->SetBatch(true); gStyle->SetOptStat(0); gStyle->SetOptTitle(0);
@@ -363,7 +374,7 @@ int main(int argc,char** argv)
       }
     }
     if(makePlots && (q==0 || q>=4)) drawPanels(single,Form("sNN_%s_comparison_FFT",quantities[q]),
-      "UrQMD Au+Au 0#minus10%","#sqrt{s_{NN}} [GeV]",data.front().energy/1.15,data.back().energy*1.15,true,plotDir);
+      "UrQMD Au+Au 0#minus10%","#sqrt{s_{NN}} [GeV]",data.front().energy/1.15,data.back().energy*1.15,true,plotDir,q==0);
   }
   if(makePlots) drawPanels(radii,"sNN_radii_comparison_FFT","UrQMD Au+Au 0#minus10%","#sqrt{s_{NN}} [GeV]",
     data.front().energy/1.15,data.back().energy*1.15,true,plotDir);
@@ -374,6 +385,7 @@ int main(int argc,char** argv)
   TNamed("comparison_baseline_convention","D(rho): existing final-plotter baseline spreads; FFT: residual-rescaled fit errors; these error estimates have different meanings").Write();
   TParameter<int>("comparison_missing_drho_baseline",missingStat).Write();
   TParameter<int>("comparison_show_baseline_errors",showStatErrors).Write();
+  TParameter<int>("comparison_compare_with_STAR",comparewithSTAR).Write();
   output.Close();
   cout << "Compared " << data.size() << " energies; wrote " << outputName << " and " << csvName << endl;
   if(makePlots) cout << "Figures: " << plotDir << endl;

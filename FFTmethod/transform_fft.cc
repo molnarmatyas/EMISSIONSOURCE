@@ -162,7 +162,7 @@ int main(int argc, char** argv)
       if(!isfinite(hDrho->GetBinContent(b)) || hDrho->GetBinContent(b) < 0) {
         cerr << "Invalid source count.\n"; return 1;
       }
-    total = hDrho->Integral(0,bins+1, 0,bins+1, 0,bins+1); // include ALL flow bins!
+    total = hDrho->Integral(0,bins+1, 0,bins+1, 0,bins+1); // include ALL under/overflow bins!
     inGrid = hDrho->Integral(1,bins, 1,bins, 1,bins);
     if(total == 0) { delete hDrho; continue; }
     if(!isfinite(total) || inGrid == 0) { cerr << "No usable counts inside the source grid.\n"; return 1; }
@@ -180,6 +180,7 @@ int main(int argc, char** argv)
     }
     for(int x = 0; x < N; ++x) for(int y = 0; y < N; ++y) for(int z = 0; z < N; ++z) {
       size_t index = ((size_t)x * N + y) * N + z;
+      // Normalization with full integral (point-by-point)
       fftIn[index][0] = hDrho->GetBinContent(x+1,y+1,z+1) / total;
       fftIn[index][1] = 0.;
     }

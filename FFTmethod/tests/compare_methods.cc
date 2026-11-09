@@ -4,6 +4,7 @@
 #include <TCanvas.h>
 #include <TPad.h>
 #include <TH1.h>
+#include <TF1.h>
 #include <TParameter.h>
 #include <algorithm>
 #include <filesystem>
@@ -71,6 +72,12 @@ void checkPanels(TFile& file,const char* name,int n,int methods=2,const vector<i
   for(auto* object : *canvas->GetListOfPrimitives()) if(auto* pad=dynamic_cast<TPad*>(object)) {
     auto* frame=dynamic_cast<TH1*>(pad->GetPrimitive(Form("frame_%d",count)));
     require(frame,"Missing panel frame");
+    auto* star=dynamic_cast<TF1*>(pad->GetPrimitive("star_alpha_trend"));
+    require(bool(star)==(comparewithSTAR && string(name)=="sNN_alpha_comparison_FFT"),"STAR trend must appear only on the energy-dependent alpha plot");
+    if(star) {
+      near(star->Eval(10.),.85+pow(10.,-.14));
+      require(frame->GetMaximum()>star->Eval(star->GetXmin()) && frame->GetMinimum()<star->Eval(star->GetXmax()),"STAR trend clipped by the frame");
+    }
     if(count==0) { ymin=frame->GetMinimum(); ymax=frame->GetMaximum(); }
     else { near(frame->GetMinimum(),ymin); near(frame->GetMaximum(),ymax); }
     double left=pad->GetXlowNDC()+pad->GetWNDC()*pad->GetLeftMargin();

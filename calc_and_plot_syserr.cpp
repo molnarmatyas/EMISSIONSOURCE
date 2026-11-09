@@ -28,7 +28,6 @@ bool debug = true; // set to true to print parameter results for each systematic
 bool plot_mtavg = false; // set to true to plot m_T-averaged param vs sNN as well
 bool mtchoice_syst = false;
 bool use_larger_same_side_shift = false; // if true, use max(|diff1|,|diff2|) when both variations are on the same side of default
-bool comparewithSTAR = true; // set to true to include analytic alpha vs sNN function fitted to STAR data
 
 // Energy-plot kT selection: ikt_indices_to_plot in the common header.
 
@@ -1763,7 +1762,7 @@ int calc_and_plot_syserr(int energy_to_plot=-1)
         if(iparam==0){
             double fxmin = x_energy[0];
             double fxmax = x_energy[NENERGIES-1];
-            f_analytic = new TF1("alpha_curve_overlay", "0.85 + pow(x, -0.14)", fxmin, fxmax);
+            f_analytic = new TF1("alpha_curve_overlay", starAlphaTrendFormula, fxmin, fxmax);
             f_analytic->SetLineColor(kBlack);
             f_analytic->SetLineStyle(1);
             f_analytic->SetLineWidth(4);

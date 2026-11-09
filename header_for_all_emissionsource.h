@@ -36,6 +36,11 @@ const double kT_center[NKT] = {0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6, 
 const int NIKT_SNN_PLOTS = 2;
 const int ikt_indices_to_plot[NIKT_SNN_PLOTS] = {0, 4};
 
+// All final plotters: overlay the existing STAR alpha trend versus energy.
+// This is an analytic reference curve, not experimental points; sqrt(sNN) in GeV.
+const bool comparewithSTAR = true;
+const char* starAlphaTrendFormula = "0.85 + pow(x, -0.14)";
+
 // Spherical C(q) fit limits in GeV/c, in the same order as kT_center.
 // Tentative Au+Au starting values; check fit-range stability on the actual samples.
 // These are independent of the analysis qLCMS_cut_values below.

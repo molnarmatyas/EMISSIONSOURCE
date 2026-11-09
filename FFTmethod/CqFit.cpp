@@ -313,7 +313,7 @@ int main(int argc, char** argv)
     minimizer.SetFunction(objective);
     minimizer.SetMaxFunctionCalls(100000); minimizer.SetTolerance(1.e-8); minimizer.SetErrorDef(1.);
     double lambdaStart = max(0.05, min(1.5, hCq->GetBinContent(hCq->FindBin(0.,0.,0.))-1.));
-    minimizer.SetLimitedVariable(0, "lambda", lambdaStart, 0.01, 0., 2.);
+    minimizer.SetLimitedVariable(0, "lambda", lambdaStart, 0.01, 0., 1.); // FIXME? changed lambdamax from 2. to 1. for physicality
     minimizer.SetLimitedVariable(1, "R_out", 4., 0.05, 0.05, 100.);
     minimizer.SetLimitedVariable(2, "R_side", 4., 0.05, 0.05, 100.);
     minimizer.SetLimitedVariable(3, "R_long", 6., 0.05, 0.05, 100.);
