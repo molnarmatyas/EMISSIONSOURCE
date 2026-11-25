@@ -4,7 +4,7 @@
 # time ./do_all_urqmd.sh 3 &> logdoall.log &
 
 # Run ./do_all_urqmd.sh [MAXJOBS]; select stages and method here.
-FFTmethod=true # true: signed pair trees -> FFT -> C(q) fits; false: original D(rho) workflow
+FFTmethod=true # selects FFT + C(q) fits or direct D(rho) fits of the same pair trees
 do_conversion=false # whether to convert from .f19 to root tree files
 do_analysis=false
 do_transform=false # FFT only; false reuses C(q) files already in analysed/
@@ -29,14 +29,9 @@ energies_high=("7p7" "9p2" "11p5" "14p5" "19p6" "27")
 energies=("${energies_low[@]}" "${energies_high[@]}")
 energy_list=$(IFS=,; echo "${energies[*]}")
 
-# The script's method choice overrides the header for this build.
-fft_build=0
-source_suffix=""
 qlcms_types=(0 1 2)
 qlcms_suffixes=("" "_strictqLCMS" "_looseqLCMS")
 if [ "$FFTmethod" = true ]; then
-  fft_build=1
-  source_suffix="_FFT"
   qlcms_types=("${FFT_qlcms_cuts[@]}")
   if [ "$FFT_systematics" = true ]; then qlcms_types=(0 1 2); fi
 fi
@@ -117,11 +112,16 @@ wait_for_stage() {
   return "$failed"
 }
 
+wait_for_drho_fits() {
+  wait_for_stage || { echo "D(rho) fitting failed; see logfiles/fit_log_*.log."; exit 1; }
+}
+
 # Helper to run a command in background and redirect stdout/stderr to logfile
 run_bg() {
   local cmd="$1"
   local logfile="$2"
   eval "$cmd" &> "$logfile" &
+  job_pids+=("$!")
   # throttle
   limit_jobs
 }
@@ -141,7 +141,7 @@ move_matching_png() {
 
 cd "$BASEDIR/drho_analyze_urqmd" || exit 1
 if [ "$do_analysis" = true ]; then
-  make FFT="$fft_build" pairsource_urqmd.exe || exit 1
+  make pairsource_urqmd.exe || exit 1
 fi
 if [ "$do_conversion" = true ]; then
   make converter_f19.exe || exit 1
@@ -163,7 +163,7 @@ if [ "$do_analysis" = true ]; then
   for ienergy in "${energies[@]}"; do
     echo "Creating source for energy: ${ienergy}"
     for cut in "${qlcms_types[@]}"; do
-      ./pairsource_urqmd.exe "$ienergy" "$cut" > "$BASEDIR/logfiles/analysis_${ienergy}${qlcms_suffixes[$cut]}${source_suffix}.log" 2>&1 &
+      ./pairsource_urqmd.exe "$ienergy" "$cut" > "$BASEDIR/logfiles/analysis_${ienergy}${qlcms_suffixes[$cut]}.log" 2>&1 &
       job_pids+=("$!")
       limit_jobs
     done
@@ -172,8 +172,8 @@ if [ "$do_analysis" = true ]; then
   # Move only the requested pair trees, after all writers have finished.
   for ienergy in "${energies[@]}"; do
     for cut in "${qlcms_types[@]}"; do
-      source_file="${analysedname}${ienergy}${qlcms_suffixes[$cut]}${source_suffix}.root"
-      if [ -f "$source_file" ]; then mv "$source_file" "$BASEDIR/analysed/" || exit 1; fi
+      source_file="${analysedname}${ienergy}${qlcms_suffixes[$cut]}.root"
+      mv "$source_file" "$BASEDIR/analysed/" || exit 1
     done
   done
 fi
@@ -187,6 +187,19 @@ if [ "$FFTmethod" = true ]; then
   fi
   range_suffixes=("" "_narrowqFit" "_wideqFit")
   binning_suffixes=("" "_coarseFFT" "_fineFFT")
+  pair_source_path() {
+    local stem="$1" suffix dir
+    for suffix in "" "_FFT"; do
+      for dir in analysed drho_analyze_urqmd; do
+        if [[ -f "$BASEDIR/$dir/${stem}${suffix}.root" ]]; then
+          echo "$BASEDIR/$dir/${stem}${suffix}.root"
+          return
+        fi
+      done
+    done
+    echo "Missing pair source ${stem}.root. Enable do_analysis to generate it." >&2
+    return 1
+  }
   # A failed Minuit fit is saved and reported, while the remaining variations run.
   fit_fft() {
     "$BASEDIR/FFTmethod/CqFit.exe" "$1" --fit-range "$2" > "$3" 2>&1
@@ -201,10 +214,9 @@ if [ "$FFTmethod" = true ]; then
       fft_fit_status=0
       for cut in "${qlcms_types[@]}"; do
         stem="${analysedname}${energy}${qlcms_suffixes[$cut]}"
-        source_file="$BASEDIR/analysed/${stem}_FFT.root"
-        if [ ! -f "$source_file" ]; then source_file="$BASEDIR/drho_analyze_urqmd/${stem}_FFT.root"; fi
         cq_file="$BASEDIR/analysed/${stem}_Cq_FFT.root"
         if [ "$do_transform" = true ]; then
+          source_file=$(pair_source_path "$stem") || exit 1
           echo "Transforming $energy, qLCMS=$cut"
           "$BASEDIR/FFTmethod/transform_fft.exe" "$source_file" --binning 0 --output "$cq_file" > "$BASEDIR/logfiles/transform_${energy}${qlcms_suffixes[$cut]}_FFT.log" 2>&1 || exit 1
         fi
@@ -219,8 +231,7 @@ if [ "$FFTmethod" = true ]; then
       done
       if [ "$FFT_systematics" = true ]; then
         stem="${analysedname}${energy}"
-        source_file="$BASEDIR/analysed/${stem}_FFT.root"
-        if [ ! -f "$source_file" ]; then source_file="$BASEDIR/drho_analyze_urqmd/${stem}_FFT.root"; fi
+        if [ "$do_transform" = true ]; then source_file=$(pair_source_path "$stem") || exit 1; fi
         for grid in 1 2; do
           cq_file="$BASEDIR/analysed/${stem}_Cq${binning_suffixes[$grid]}_FFT.root"
           if [ "$do_transform" = true ]; then
@@ -294,7 +305,7 @@ if [ "$do_fitting" = true ]; then
       echo "Fitting for energy ${energy}"
       run_bg "cd \"$BASEDIR/levyfit\" && exe/EbE_or_Eavg_1d3d_fit.exe 11 \"${energy}\" 1 ${nevt} ${avg} 0 0 1" "$BASEDIR/logfiles/fit_log_${energy}_nevtavg${avg}.log"
     done
-    wait
+    wait_for_drho_fits
     move_matching_png "$BASEDIR/figs/fitting/lcms/*AVG${avg}*.png" "$BASEDIR/figs/fitting/lcms/AVG${avg}"
     move_matching_png "$BASEDIR/figs/fitting/lcms/*AVG${avg}*.pdf" "$BASEDIR/figs/fitting/lcms/AVG${avg}"
   done
@@ -305,13 +316,10 @@ if [ "$do_fitting" = true ]; then
       echo "Fitting for high-statistics energy ${energy} with nevt_avg: ${avg}"
       run_bg "cd \"$BASEDIR/levyfit\" && exe/EbE_or_Eavg_1d3d_fit.exe 11 \"${energy}\" 1 ${nevt_highstat} ${avg} 0 0 1" "$BASEDIR/logfiles/fit_log_${energy}_nevtavg${avg}_highstat.log"
     done
-    wait
+    wait_for_drho_fits
     move_matching_png "$BASEDIR/figs/fitting/lcms/*AVG${avg}*.png" "$BASEDIR/figs/fitting/lcms/AVG${avg}"
     move_matching_png "$BASEDIR/figs/fitting/lcms/*AVG${avg}*.pdf" "$BASEDIR/figs/fitting/lcms/AVG${avg}"
   done
-
-  # Wait for any remaining background jobs from nevt_avg sweep
-  wait
 fi # end of fitting block (nevt_avg systematics)
 
 cd ..
@@ -342,7 +350,7 @@ if [ "$do_fitting" = true ]; then
     run_bg "cd \"$BASEDIR/levyfit\" && exe/EbE_or_Eavg_1d3d_fit.exe 11 \"${energy}\" 1 ${nevt_highstat} ${nevt_avg_default} 2 0 1" "$BASEDIR/logfiles/fit_log_${energy}_looseqLCMS.log"
     # We started up to 3 jobs here; throttle will keep the overall concurrency <= MAXJOBS
     # Wait here to ensure all qLCMS systematics for this energy finish before moving on
-    wait
+    wait_for_drho_fits
     #mv $BASEDIR/figs/fitting/lcms/*strictqLCMS*.png $BASEDIR/figs/fitting/lcms/defaultQlcms/
     #mv $BASEDIR/figs/fitting/lcms/*looseqLCMS*.png $BASEDIR/figs/fitting/lcms/defaultQlcms/
     move_matching_png "$BASEDIR/figs/fitting/lcms/*strictqLCMS*.png" "$BASEDIR/figs/fitting/lcms/strictQlcms"
@@ -358,7 +366,7 @@ if [ "$do_fitting" = true ]; then
     run_bg "cd \"$BASEDIR/levyfit\" && exe/EbE_or_Eavg_1d3d_fit.exe 11 \"${energy}\" 1 ${nevt} ${nevt_avg_default} 0 0 1" "$BASEDIR/logfiles/fit_log_${energy}_defaultqLCMS.log"
     run_bg "cd \"$BASEDIR/levyfit\" && exe/EbE_or_Eavg_1d3d_fit.exe 11 \"${energy}\" 1 ${nevt} ${nevt_avg_default} 1 0 1" "$BASEDIR/logfiles/fit_log_${energy}_strictqLCMS.log"
     run_bg "cd \"$BASEDIR/levyfit\" && exe/EbE_or_Eavg_1d3d_fit.exe 11 \"${energy}\" 1 ${nevt} ${nevt_avg_default} 2 0 1" "$BASEDIR/logfiles/fit_log_${energy}_looseqLCMS.log"
-    wait
+    wait_for_drho_fits
     move_matching_png "$BASEDIR/figs/fitting/lcms/*strictqLCMS*.png" "$BASEDIR/figs/fitting/lcms/strictQlcms"
     move_matching_png "$BASEDIR/figs/fitting/lcms/*strictqLCMS*.pdf" "$BASEDIR/figs/fitting/lcms/strictQlcms"
     move_matching_png "$BASEDIR/figs/fitting/lcms/*looseqLCMS*.png" "$BASEDIR/figs/fitting/lcms/looseQlcms"
@@ -385,7 +393,7 @@ if [ "$do_fitting" = true ]; then
     run_bg "cd \"$BASEDIR/levyfit\" && exe/EbE_or_Eavg_1d3d_fit.exe 11 \"${energy}\" 1 ${nevt_highstat} ${nevt_avg_default} 0 0 1" "$BASEDIR/logfiles/fit_log_${energy}_defaultrhoFitMax.log"
     run_bg "cd \"$BASEDIR/levyfit\" && exe/EbE_or_Eavg_1d3d_fit.exe 11 \"${energy}\" 1 ${nevt_highstat} ${nevt_avg_default} 0 1 1" "$BASEDIR/logfiles/fit_log_${energy}_strictrhoFitMax.log"
     run_bg "cd \"$BASEDIR/levyfit\" && exe/EbE_or_Eavg_1d3d_fit.exe 11 \"${energy}\" 1 ${nevt_highstat} ${nevt_avg_default} 0 2 1" "$BASEDIR/logfiles/fit_log_${energy}_looserhoFitMax.log"
-    wait
+    wait_for_drho_fits
     # Move remaining default
     move_matching_png "$BASEDIR/figs/fitting/lcms/*strictrhoFitMax*.png" "$BASEDIR/figs/fitting/lcms/strictrhoFitMax"
     move_matching_png "$BASEDIR/figs/fitting/lcms/*strictrhoFitMax*.pdf" "$BASEDIR/figs/fitting/lcms/strictrhoFitMax"
@@ -400,7 +408,7 @@ if [ "$do_fitting" = true ]; then
     run_bg "cd \"$BASEDIR/levyfit\" && exe/EbE_or_Eavg_1d3d_fit.exe 11 \"${energy}\" 1 ${nevt} ${nevt_avg_default} 0 0 1" "$BASEDIR/logfiles/fit_log_${energy}_defaultrhoFitMax.log"
     run_bg "cd \"$BASEDIR/levyfit\" && exe/EbE_or_Eavg_1d3d_fit.exe 11 \"${energy}\" 1 ${nevt} ${nevt_avg_default} 0 1 1" "$BASEDIR/logfiles/fit_log_${energy}_strictrhoFitMax.log"
     run_bg "cd \"$BASEDIR/levyfit\" && exe/EbE_or_Eavg_1d3d_fit.exe 11 \"${energy}\" 1 ${nevt} ${nevt_avg_default} 0 2 1" "$BASEDIR/logfiles/fit_log_${energy}_looserhoFitMax.log"
-    wait
+    wait_for_drho_fits
     move_matching_png "$BASEDIR/figs/fitting/lcms/*strictrhoFitMax*.png" "$BASEDIR/figs/fitting/lcms/strictrhoFitMax"
     move_matching_png "$BASEDIR/figs/fitting/lcms/*strictrhoFitMax*.pdf" "$BASEDIR/figs/fitting/lcms/strictrhoFitMax"
     move_matching_png "$BASEDIR/figs/fitting/lcms/*looserhoFitMax*.png" "$BASEDIR/figs/fitting/lcms/looserhoFitMax"

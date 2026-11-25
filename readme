@@ -9,6 +9,36 @@ time ./do_all_urqmd.sh 1 &> allurqmd.log &
 
 Also keep in mind that the analysis might consume cca. 20 GB of RAM at its peak even on a single core (for 100k events). Before running the analysis, study carefully the comments in the beginning of the do_all_urqmd.sh script.
 
+Both UrQMD fits use one pair tree per energy, qLCMS cut and charge selection.
+pairsource_urqmd writes UrQMD_3d_source_0-10cent_all_<energy>[<cut>][<charge>].root
+with separation magnitudes for the direct D(rho) fit and a sign byte for transform_fft.
+The _FFT.root suffix starts with the transformed C(q) output.
+
+Historical kT correction (GeV/c)
+
+The analyser before commit e17ad95 assigned pairs below 0.175 to bin 0 and above
+0.675 to bin 9. Both endpoints are accepted. An exact interior edge belongs to
+the lower bin. The ktdist histogram includes pairs before these cuts.
+
+Check the source_kt_min and source_kt_max ROOT parameters before reusing a tree.
+Old clamped trees stored only iKT, so the individual out-of-range pairs cannot
+be recovered from them. Regenerate those trees from AuAu_<energy>_tree.root,
+then refit all affected qLCMS cuts and averaging/fit-range variations and remake
+the systematics, final figures and comparisons. Preserve any historical results
+you need before running the batch, which replaces enabled stages' outputs.
+
+For a production rerun from particles, run do_all_urqmd.sh first with FFTmethod=false,
+do_analysis=true and do_fitting=true. This creates all three qLCMS selections
+and refits D(rho). If matching signed trees from an earlier FFT run are already
+available for every requested selection, put them under the shared filenames
+in analysed/ and use do_analysis=false for this first run as well.
+Then set FFTmethod=true and do_analysis=false to reuse those trees. Enable
+do_transform, do_fitting and FFT_systematics when the FFT products also need
+regeneration. An existing FFT result carrying the matching kT bounds already
+uses the corrected selection. Set do_comparison=true once both final results
+use that selection. See FFTmethod/README.md for older signed tree
+names, standalone commands and the FFT plotting switches.
+
 BEWARE! Even on 3 threads, the full analysis will run for cca. 770 minutes on 100 000 events, the fitting process (measured with the FFT method) 140 minutes.
 
 # The EPOS stuff is already deprecated, if datafiles are available, 

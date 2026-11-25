@@ -15,7 +15,7 @@
 #include <map>
 #include <fstream>
 
-#include "../header_for_all_emissionsource.h"
+#include "../urqmd_kt.h"
 // const int NKT = 10;
 // const double ktbins[NKT+1]= {0.175,0.225,0.275,0.325,0.375,0.425,0.475,0.525,0.575,0.625,0.675};
 int barWidth = 70;
@@ -29,19 +29,6 @@ int barWidth = 70;
 //const double qmax[NKT] =       {0.05, 0.10, 0.12, 0.14, 0.16, 0.18, 0.20, 0.22, 0.24, 0.26}; // deprecated I guess
 //const int NCENT = 10; // number of centrality classes
 //const char* centleg[NCENT+2] = {"0-5", "5-10", "10-20", "20-30", "30-40", "40-50", "50-60", "60-70", "70-80", "80-100","all","0-10"};
-
-int kTBinNum(double KT)
-{
-  if (KT > ktbins[NKT])
-    return NKT - 1;
-  if (KT < ktbins[0])
-    return 0;
-
-  int ibin = 0;
-  while (KT > ktbins[ibin + 1])
-    ibin++;
-  return ibin;
-}
 
 void progressbar(Int_t event, Int_t nEvents)
 {
@@ -182,6 +169,9 @@ int main(int argc, char** argv)
               auto qLCMS = TMath::Sqrt(Qx*Qx + Qy*Qy + qZLCMS2);
 
               auto KT = TMath::Sqrt(Kx*Kx + Ky*Ky);
+              KTdist->Fill(KT);
+              int iKT = kTBinNum(KT);
+              if(iKT < 0) continue;
               auto cosphi = Kx / KT;
               auto sinphi = Ky / KT;
 
@@ -192,8 +182,6 @@ int main(int argc, char** argv)
               auto rhooutlong = std::abs(1.0/std::sqrt(2.0)*(rhoout + rholong));
               auto rho2 = rhoout*rhoout + rhoside*rhoside + rholong*rholong;
 
-              KTdist->Fill(KT);
-              int iKT = kTBinNum(KT);
               /*
               if((iKT == 0 || iKT == 15) && qLCMS < ktbins[iKT+1])
                 std::cout << "qlcms: " << qLCMS << " kT: " << ktbins[iKT] << "-" << ktbins[iKT+1] << std::endl;
@@ -279,6 +267,7 @@ int main(int argc, char** argv)
   } // end of event loop
   std::cout << std::endl;
   outFile->cd();
+  writeSourceKtRange();
   KTdist->Write();
   rapdist->Write();
   post_rapdist->Write();

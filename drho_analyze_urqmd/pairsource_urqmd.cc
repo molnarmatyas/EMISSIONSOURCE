@@ -17,7 +17,7 @@
 #include <map>
 #include <fstream>
 
-#include "../header_for_all_emissionsource.h"
+#include "../urqmd_kt.h"
 // const int NKT = 10;
 // const double ktbins[NKT+1]= {0.175,0.225,0.275,0.325,0.375,0.425,0.475,0.525,0.575,0.625,0.675};
 int barWidth = 70;
@@ -28,18 +28,6 @@ int barWidth = 70;
 //const double qmax[NKT] =       {0.05, 0.10, 0.12, 0.14, 0.16, 0.18, 0.20, 0.22, 0.24, 0.26}; // deprecated I guess
 //const int NCENT = 10; // number of centrality classes
 //const char* centleg[NCENT+2] = {"0-5", "5-10", "10-20", "20-30", "30-40", "40-50", "50-60", "60-70", "70-80", "80-100","all","0-10"};
-
-int kTBinNum(double KT)
-{
-  // Keep both outer edges; discard pairs outside the configured kT range.
-  if (!std::isfinite(KT) || KT < ktbins[0] || KT > ktbins[NKT])
-    return -1;
-
-  int ibin = 0;
-  while (KT > ktbins[ibin + 1])
-    ibin++;
-  return ibin;
-}
 
 void progressbar(Int_t event, Int_t nEvents)
 {
@@ -106,9 +94,8 @@ int main(int argc, char** argv)
     return 1;
   }
   //TString inputFile = treefile->GetName(); 
-  TFile* outFile = new TFile(Form("UrQMD_3d_source_%scent_all_%s%s%s%s.root",centleg[11],argv[1],
-                                  qLCMS_outputtext[qLCMS_cuttype], charge_mode_suffix[charge_mode],
-                                  useFFTmethod ? "_FFT" : ""),"RECREATE"); // FIXME make 11->ICENT for other centralities
+  TFile* outFile = new TFile(Form("UrQMD_3d_source_%scent_all_%s%s%s.root",centleg[11],argv[1],
+                                  qLCMS_outputtext[qLCMS_cuttype], charge_mode_suffix[charge_mode]),"RECREATE"); // FIXME make 11->ICENT for other centralities
   if(outFile->IsZombie()) {
     std::cerr << "Cannot create output file" << std::endl;
     return 1;
@@ -127,10 +114,8 @@ int main(int argc, char** argv)
   pairTree->Branch("rhoout", &out_rhoout, "rhoout/F");
   pairTree->Branch("rhoside", &out_rhoside, "rhoside/F");
   pairTree->Branch("rholong", &out_rholong, "rholong/F");
-  if(useFFTmethod) {
-    // Three sign bits recover the signed vector without duplicating its floats.
-    pairTree->Branch("rho_osl_signs", &out_osl_signs, "rho_osl_signs/b");
-  }
+  // Three sign bits recover the signed vector without duplicating its floats.
+  pairTree->Branch("rho_osl_signs", &out_osl_signs, "rho_osl_signs/b");
 
   TH1D *KTdist = new TH1D("ktdist","K_{T} distribution",100,0,10);
   TH1D *rapdist = new TH1D("rapdist","rapidity distribution",100,-10,10);
@@ -269,11 +254,10 @@ int main(int argc, char** argv)
   outFile->cd();
   // Counts include events with no accepted pairs, which cannot be inferred from pairTree.
   TParameter<Long64_t>("source_events", nEvent).Write();
-  TParameter<int>("pair_source_schema", useFFTmethod ? 2 : 1).Write();
+  TParameter<int>("pair_source_schema", 2).Write();
   TParameter<int>("source_charge_mode", charge_mode).Write();
   TParameter<int>("source_qlcms_cut", qLCMS_cuttype).Write();
-  TParameter<double>("source_kt_min", ktbins[0]).Write();
-  TParameter<double>("source_kt_max", ktbins[NKT]).Write();
+  writeSourceKtRange();
   TNamed("source_energy", argv[1]).Write();
   TNamed("source_centrality", centleg[11]).Write();
   pairTree->Write();

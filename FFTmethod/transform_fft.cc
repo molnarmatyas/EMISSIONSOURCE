@@ -1,6 +1,7 @@
 // Build: make -C FFTmethod FFT=1 transform_fft.exe
 #include "fft_common.h"
 #include "../pair_source_tree.h"
+#include "../urqmd_kt.h"
 #include <TH3.h>
 #include <TKey.h>
 #include <TClass.h>
@@ -80,6 +81,7 @@ int main(int argc, char** argv)
   // Find populated kT bins, or take the TH3 source names from an older file.
   if(tree) {
     if(!setPairSourceBranches(tree, pair, true)) return 1;
+    if(input->GetKey("pair_source_schema") && !checkSourceKtRange(*input)) return 1;
     Long64_t counts[NKT] = {};
     for(Long64_t i = 0; i < tree->GetEntries(); ++i) {
       tree->GetEntry(i);

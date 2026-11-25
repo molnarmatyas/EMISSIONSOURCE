@@ -13,6 +13,7 @@
 #include <vector>
 #include <list>
 #include <map>
+#include <memory>
 #include <cstdlib>
 #include <iomanip>
 #include <string>
@@ -40,6 +41,7 @@
 #include <TLatex.h>
 #include "../../header_for_all_emissionsource.h"
 #include "../../pair_source_tree.h"
+#include "../../urqmd_kt.h"
 #include <iomanip>
 #define FIXED_FLOAT(x) std::fixed <<std::setprecision(1)<<(x)
 
@@ -126,7 +128,7 @@ void clearHistCache() {
 }
 
 // Build all histograms from TTree in a single pass (called once per file).
-// Both the original trees and FFT trees retain these magnitude branches.
+// The direct fit uses the magnitude branches of the shared pair tree.
 void buildHistCacheFromTree() {
   if(!g_pairTree || g_histCacheBuilt) return;
   initLogBins();
@@ -588,7 +590,7 @@ int main(int argc, char *argv[])
   int NEVT = 25;//1000;
   int NEVT_AVG = 100; // number of events to be averaged over for each fit
   bool IsUrQMD = false;
-  const char* input_file = nullptr; // optional explicit source, e.g. a signed FFT tree
+  const char* input_file = nullptr; // optional explicit source filename
   int qlcms_syst = 0; // 0: default, 1: strict, 2: loose
   int rho_fitmax_syst = 0; // 0: default, 1: strict, 2: loose
   // Args overridden
@@ -649,18 +651,24 @@ int main(int argc, char *argv[])
     cout << centleg[ICENT] << " percent centrality class to be fitted." << endl;
   }
 
-  cout << "about to create levy reader." << endl;
-  myLevy_reader = new Levy_reader(Form("%s/levyfit/tables/levy_values_20250325.dat",path));
-  cout << "levy reader created." << endl;
-
   const char* isPathUrqmd = IsUrQMD ? "UrQMD" : "EPOS";
   const char* qlcms_syst_label = (qlcms_syst == 0) ? "" : (qlcms_syst == 1) ? "_strictqLCMS" : "_looseqLCMS"; // in sh script there is _defaultqLCMS created, but renamed back to no suffix
   const char* rhofitmax_syst_label = (rho_fitmax_syst == 0) ? "" : (rho_fitmax_syst == 1) ? "_strictrhoFitMax" : "_looserhoFitMax";
+  // The input name is shared by all ifile iterations in the current file layout.
+  TString sourceName = input_file ? input_file : Form("%s/analysed/%s_3d_source_%scent_all_%s%s.root",
+                                      path,isPathUrqmd,centleg[ICENT],energy,qlcms_syst_label);
+  std::unique_ptr<TFile> file(TFile::Open(sourceName, "READ"));
+  if(!file || file->IsZombie() || (IsUrQMD && !checkSourceKtRange(*file))) return 1;
+
+  cout << "about to create levy reader." << endl;
+  myLevy_reader = new Levy_reader(Form("%s/levyfit/tables/levy_values_20250325.dat",path));
+  cout << "levy reader created." << endl;
   // Create output file
   TFile* file_output = new TFile(Form("./results/%s_onedfitresults_%s_cent%s_%s_AVG%d%s%s.root", 
                                       isPathUrqmd, frames[thisframe], centleg[ICENT], energy, NEVT_AVG,
                                       qlcms_syst_label, rhofitmax_syst_label), "RECREATE"); // Compare with Yan, add:  _Yan
   cout << "output file created." << endl;
+  if(IsUrQMD) writeSourceKtRange();
 
   TH1* alphahist[NKT];
   TH1* Rhist[NKT];
@@ -787,15 +795,6 @@ int main(int argc, char *argv[])
 
     for(int ifile = 1; ifile < NFILEMAX + 1; ifile++) // files were indexed from 1
     {
-      // Open the file and get the histograms
-      // FIXME no file numbering, needed for EPOS (soon for UrQMD as well)
-      TFile *file = TFile::Open(input_file ? input_file : Form("%s/analysed/%s_3d_source_%scent_all_%s%s.root",
-                                      path,isPathUrqmd,centleg[ICENT],energy,qlcms_syst_label));
-      if (!file || file->IsZombie())
-      {
-        std::cerr << "Error opening file" << std::endl;
-        return 1;
-      }
       for(int ievt = 0; ievt < NEVT; ievt++)
       {
         bool averagingComplete = false; // NEW: track if this is the last event of averaging block
@@ -813,7 +812,7 @@ int main(int argc, char *argv[])
           file->cd(); // FIXME is this needed?
           if((globalEventIndex % NEVT_AVG == 0) || NEVT_AVG == 1)
           {
-            loadHistograms(false, ifile, ievt, ikt, iframe, file, IsUrQMD, histograms[ikt]); // false: do not add, just load
+            loadHistograms(false, ifile, ievt, ikt, iframe, file.get(), IsUrQMD, histograms[ikt]); // false: do not add, just load
             
             // If the histogram is still nullptr after loading, skip this ikt entirely
             if(!histograms[ikt][0]) {
@@ -830,9 +829,9 @@ int main(int argc, char *argv[])
             if(!histograms[ikt][0]) {
               // Base histogram was nullptr (previous events in this block had no data).
               // Try to load fresh instead of adding.
-              loadHistograms(false, ifile, ievt, ikt, iframe, file, IsUrQMD, histograms[ikt]);
+              loadHistograms(false, ifile, ievt, ikt, iframe, file.get(), IsUrQMD, histograms[ikt]);
             } else {
-              loadHistograms(true, ifile, ievt, ikt, iframe, file, IsUrQMD, histograms[ikt]); // true: add to existing histograms
+              loadHistograms(true, ifile, ievt, ikt, iframe, file.get(), IsUrQMD, histograms[ikt]); // true: add to existing histograms
             }
             if(globalEventIndex % NEVT_AVG != NEVT_AVG - 1)
             {
@@ -1268,15 +1267,9 @@ int main(int argc, char *argv[])
         }
       } // end ievt
       cerr << "Finished all events in ifile " << ifile << endl;
-      cout << "about to close input file." << endl;
-      file->cd(); // FIXME is this needed?
-      file->Close();
       g_cachedFile = nullptr;
       g_pairTree = nullptr;
       clearHistCache();
-      cerr << "input file closed." << endl;
-      delete file;
-      cout << "input file closed, delete done." << endl;
     } // end ifile
     cerr << "Finished all input files, cleaning up." << endl;
     // Clean up histograms array to prevent ROOT from trying to clean them up twice

@@ -32,15 +32,14 @@ if name == 'make':
         assert (base/folder).is_dir(), 'missing fresh-checkout directory: '+folder
     if 'compare_methods.exe' in args and failure == 'comparison_build': sys.exit(1)
     if 'pairsource_urqmd.exe' in args:
-        (base/'mode').write_text(next(a[4:] for a in args if a.startswith('FFT=')))
+        assert not any(a.startswith('FFT=') for a in args)
 elif name == 'converter_f19.exe':
     Path('AuAu_'+args[0]+'_tree.root').write_text('particles')
 elif name == 'pairsource_urqmd.exe':
     if failure == 'analysis': sys.exit(1)
     assert Path('AuAu_'+args[0]+'_tree.root').is_file()
     suffix = ['', '_strictqLCMS', '_looseqLCMS'][int(args[1])]
-    mode = '_FFT' if (base/'mode').read_text() == '1' else ''
-    output = Path(prefix+args[0]+suffix+mode+'.root')
+    output = Path(prefix+args[0]+suffix+'.root')
     output.write_text('writing')
     time.sleep(.02)
     output.write_text('pairs')
@@ -69,6 +68,10 @@ elif name == 'calc_and_plot_syserr_FFT.exe':
     if failure == 'final': sys.exit(1)
     if failure == 'final_crash': sys.exit(139)
     if failure in ['invalid_fit','partial_final']: sys.exit(2)
+elif name == 'EbE_or_Eavg_1d3d_fit.exe':
+    if failure == 'drho_fit': sys.exit(1)
+    suffix = ['', '_strictqLCMS', '_looseqLCMS'][int(args[5])]
+    assert (base/'analysed'/(prefix+args[1]+suffix+'.root')).read_text() == 'pairs'
 elif name == 'root.exe' and 'calc_and_plot_syserr.cpp(-1)' in args:
     if failure == 'drho_final': sys.exit(1)
     (base/'syserr_results.root').write_text('final')
@@ -89,10 +92,11 @@ def stem(energy):
     return 'UrQMD_3d_source_0-10cent_all_' + energy
 
 
-def setup_pairs(base):
+def setup_pairs(base, old_suffix='', folder='drho_analyze_urqmd'):
+    (base/folder).mkdir(exist_ok=True)
     for energy in energies:
         for suffix in cut_suffixes:
-            (base/'drho_analyze_urqmd'/(stem(energy)+suffix+'_FFT.root')).write_text('pairs')
+            (base/folder/(stem(energy)+suffix+old_suffix+'.root')).write_text('pairs')
 
 
 def setup_cq(base):
@@ -141,8 +145,6 @@ def run_case(label, settings=None, setup=None, fail='', expected=0):
     (base/'do_all_urqmd.sh').write_text(script)
     for energy in energies:
         (base/'drho_analyze_urqmd'/('AuAu_'+energy+'_tree.root')).write_text('particles')
-    old = base/'drho_analyze_urqmd'/(stem('3p0')+'.root')
-    old.write_text('original D(rho)')
     if setup: setup(base)
     env = dict(os.environ,MOCK_BASE=str(base),MOCK_FAIL=fail)
     env['PATH'] = str(base/'bin')+':'+env['PATH']
@@ -151,7 +153,6 @@ def run_case(label, settings=None, setup=None, fail='', expected=0):
     assert result.returncode == expected, (label,result.returncode,result.stdout,result.stderr,str(base))
     calls = [json.loads(line) for line in (base/'calls.log').read_text().splitlines()] if (base/'calls.log').exists() else []
     if config['FFTmethod'] == 'true':
-        assert old.read_text() == 'original D(rho)'
         assert not any(name in ['root.exe','EbE_or_Eavg_1d3d_fit.exe'] for name,args in calls)
     print('PASS batch',label)
     return base,calls
@@ -159,6 +160,8 @@ def run_case(label, settings=None, setup=None, fail='', expected=0):
 
 base,calls = run_case('fresh checkout with spaces',{'do_conversion':'true'})
 assert sum(name=='pairsource_urqmd.exe' for name,args in calls) == 6
+assert all((base/'analysed'/(stem(e)+s+'.root')).read_text()=='pairs' for e in energies for s in cut_suffixes)
+assert all(not (base/'analysed'/(stem(e)+s+'_FFT.root')).exists() for e in energies for s in cut_suffixes)
 assert sum(name=='transform_fft.exe' for name,args in calls) == 10
 assert sum(name=='CqFit.exe' for name,args in calls) == 14
 assert sum(name=='calc_and_plot_syserr_FFT.exe' for name,args in calls) == 1
@@ -177,6 +180,9 @@ assert not any(name=='calc_and_plot_syserr_FFT.exe' for name,args in calls)
 base,calls = run_case('transform_only',{'do_analysis':'false','do_fitting':'false','do_final_plots':'false'},setup=setup_pairs)
 assert sum(name=='transform_fft.exe' for name,args in calls) == 10
 assert not any(name in ['CqFit.exe','calc_and_plot_syserr_FFT.exe'] for name,args in calls)
+base,calls = run_case('old_signed_names',{'do_analysis':'false','do_fitting':'false','do_final_plots':'false'},
+                      setup=lambda base:setup_pairs(base,'_FFT'))
+assert sum(name=='transform_fft.exe' for name,args in calls) == 10
 base,calls = run_case('invalid_fit_continues',setup=lambda base:setup_final_outputs(base,fft=False),fail='invalid_fit',expected=2)
 assert sum(name=='CqFit.exe' for name,args in calls) == 14
 assert any(name=='calc_and_plot_syserr_FFT.exe' for name,args in calls)
@@ -188,7 +194,13 @@ for failure in ['analysis','transform','fit','final','final_crash']:
 base,calls = run_case('incomplete_systematics',fail='partial_final',expected=2)
 base,calls = run_case('legacy',{'FFTmethod':'false','do_fitting':'false'})
 assert not any(name in ['transform_fft.exe','CqFit.exe','calc_and_plot_syserr_FFT.exe'] for name,args in calls)
-assert any(name=='make' and 'FFT=0' in args for name,args in calls)
+assert all((base/'analysed'/(stem(e)+s+'.root')).read_text()=='pairs' for e in energies for s in cut_suffixes)
+base,calls = run_case('reject_stale_direct_input',{'FFTmethod':'false','do_analysis':'false'},fail='drho_fit',expected=1)
+assert not any(name in ['root.exe','compare_methods.exe'] for name,args in calls)
+base,calls = run_case('reuse_shared_direct_input',{'FFTmethod':'false','do_analysis':'false'},
+                      setup=lambda base:setup_pairs(base,folder='analysed'))
+assert any(name=='EbE_or_Eavg_1d3d_fit.exe' for name,args in calls)
+assert not any(name=='pairsource_urqmd.exe' for name,args in calls)
 
 base,calls = run_case('comparison_after_fft',setup=lambda base:setup_final_outputs(base,fft=False))
 names = [name for name,args in calls]

@@ -21,7 +21,7 @@ inline bool setPairSourceBranches(TTree* tree, PairSourceData& pair, bool needSi
     }
   }
   if(needSigns && !tree->GetBranch("rho_osl_signs")) {
-    std::cerr << "FFT needs the separation signs. Rerun pairsource_urqmd with FFT enabled." << std::endl;
+    std::cerr << "FFT needs rho_osl_signs. Rerun pairsource_urqmd from the particle tree." << std::endl;
     return false;
   }
   tree->SetBranchAddress("ievent", &pair.ievent);

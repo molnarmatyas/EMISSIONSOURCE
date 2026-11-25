@@ -12,9 +12,8 @@ const int NCENT = 10; // number of centrality classes
 
 const bool is3Dfit = true; // global flag to indicate if 3D fit is being performed
 
-// Enable signed pair coordinates and the separate FFT pipeline. Keep false for
-// the existing D(rho) workflow. A build can override this with
-// -DEMISSIONSOURCE_USE_FFT=1 (rebuild the analyser as well as the FFT programs).
+// Enable transform_fft and CqFit. Both methods use the same signed pair tree.
+// The FFT programs can also be built with -DEMISSIONSOURCE_USE_FFT=1.
 #ifndef EMISSIONSOURCE_USE_FFT
 #define EMISSIONSOURCE_USE_FFT 0
 #endif

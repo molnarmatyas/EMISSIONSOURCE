@@ -1,5 +1,6 @@
 // Build: make -C FFTmethod FFT=1 CqFit.exe
 #include "fft_common.h"
+#include "../urqmd_kt.h"
 #include <TH3.h>
 #include <TF3.h>
 #include <TKey.h>
@@ -209,6 +210,7 @@ int main(int argc, char** argv)
   plotFolder = plotDir + "/" + plotFolder;
   TFile* input = TFile::Open(inputName, "READ");
   if(!input || input->IsZombie()) { cerr << "Cannot open " << inputName << endl; return 1; }
+  if(input->GetKey("pair_source_schema") && !checkSourceKtRange(*input)) return 1;
   TParameter<int>* complete = (TParameter<int>*)input->Get("fft_complete");
   if(complete && complete->GetVal() != 1) { cerr << "FFT input is incomplete.\n"; return 1; }
 

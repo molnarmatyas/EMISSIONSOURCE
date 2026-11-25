@@ -105,6 +105,9 @@ void makePairs(const char* filename, bool signedCoordinates) {
         tree.Fill();
     }
     tree.Write(); TParameter<Long64_t>("source_events", 6).Write();
+    TParameter<int>("pair_source_schema", signedCoordinates ? 2 : 1).Write();
+    TParameter<double>("source_kt_min", ktbins[0]).Write();
+    TParameter<double>("source_kt_max", ktbins[NKT]).Write();
 }
 void checkDirect(const TH3& cq, const TH3& source) {
     const double normalization = source.Integral(0, source.GetNbinsX() + 1, 0, source.GetNbinsY() + 1, 0, source.GetNbinsZ() + 1);
@@ -176,8 +179,22 @@ void pairTests() {
         require(replaced.Get<TH3D>("Cq_D_lcms_3d_kt0"), "Repeated FFT lost its result");
         require(!replaced.Get("Cq_D_lcms_3d_kt1") && !replaced.Get("D_lcms_3d_kt0"), "Repeated FFT kept stale output keys");
     }
-    fs::copy_file(directory / "pairs.root", directory / "input_FFT.root");
-    transform({"input_FFT.root", "--output", "input_FFT.root"}, 1);
+    fs::copy_file(directory / "pairs.root", directory / "old_pairs_FFT.root");
+    transform({"old_pairs_FFT.root", "--output", "old_pairs_FFT.root"}, 1);
+    transform({"old_pairs_FFT.root", "--bins", "9", "--range", "4.5"});
+    require(fs::exists(directory / "old_pairs_Cq_FFT.root"), "Old bounded signed filename did not transform");
+    {
+        TFile stale((directory / "old_pairs_FFT.root").c_str(), "UPDATE");
+        stale.Delete("source_kt_min;*");
+    }
+    transform({"old_pairs_FFT.root", "--output", "stale_pair_FFT.root"}, 1);
+    require(!fs::exists(directory / "stale_pair_FFT.root"), "Accepted an unmarked historical signed tree");
+    {
+        TFile stale((directory / "old_pairs_Cq_FFT.root").c_str(), "UPDATE");
+        TParameter<double>("source_kt_max", ktbins[NKT]+.01).Write("source_kt_max",TObject::kOverwrite);
+    }
+    fit({"old_pairs_Cq_FFT.root","--output","stale_fit_FFT.root"},1);
+    require(!fs::exists(directory / "stale_fit_FFT.root"), "Fitted a C(q) with different kT bounds");
     require(!fs::exists(directory / "empty_FFT.root"), "Empty selection published output");
     run("/tmp/emissionsource_transform_disabled.exe", {"pairs.root", "--output", "disabled_FFT.root"}, 1);
     require(!fs::exists(directory / "disabled_FFT.root"), "Disabled FFT switch was ignored");
@@ -531,42 +548,46 @@ void analyzerTest() {
         }
         tree.Write();
     }
-    run("/tmp/emissionsource_pairsource_legacy.exe", {"synthetic","0"});
-    run("/tmp/emissionsource_pairsource_fft.exe", {"synthetic","0"});
-    TFile old((directory / "UrQMD_3d_source_0-10cent_all_synthetic.root").c_str());
-    TFile fft((directory / "UrQMD_3d_source_0-10cent_all_synthetic_FFT.root").c_str());
-    std::vector<TestPair> a = readPairs(old.Get<TTree>("pairTree"));
-    std::vector<TestPair> b = readPairs(fft.Get<TTree>("pairTree"));
-    std::vector<TestPair> signedRows = readPairs(fft.Get<TTree>("pairTree"), true);
-    require(a.size() == 4 && a.size() == b.size(), "Analyser accepted pairs changed");
-    bool negative = false;
-    for (std::size_t i=0;i<a.size();++i) {
-        require(a[i].rho == b[i].rho && a[i].osl == b[i].osl, "Analyser projection output changed");
-        for(int axis=0;axis<3;++axis) {
-            require(b[i].osl[axis] == std::abs(signedRows[i].osl[axis]), "Signed/magnitude coordinates inconsistent");
-            negative = negative || signedRows[i].osl[axis] < 0;
-        }
-    }
-    require(negative, "Analyser lost separation signs");
-    require(fft.Get<TParameter<Long64_t>>("source_events")->GetVal() == 3, "Analyser lost empty events");
-    old.Close(); fft.Close();
+    const auto analyser = (programs.parent_path() / "drho_analyze_urqmd/pairsource_urqmd.exe").string();
+    const std::string stem = "UrQMD_3d_source_0-10cent_all_synthetic";
+    run(analyser, {"synthetic","0"});
     {
-        TFile previous((directory / "UrQMD_3d_source_0-10cent_all_synthetic_FFT.root").c_str(), "UPDATE");
+        TFile previous((directory / (stem+".root")).c_str(), "UPDATE");
+        auto* tree = previous.Get<TTree>("pairTree");
+        const auto magnitudes = readPairs(tree);
+        const auto signedRows = readPairs(tree, true);
+        require(signedRows.size()==4 && previous.Get<TParameter<int>>("pair_source_schema")->GetVal()==2, "Signed pair schema");
+        for(size_t i=0; i<signedRows.size(); ++i) {
+            const auto& osl = signedRows[i].osl;
+            require(osl[0]<0 && osl[1]>0 && osl[2]<0, "Unexpected separation signs");
+            for(int axis=0;axis<3;++axis)
+                require(magnitudes[i].osl[axis]==std::abs(osl[axis]), "Signed/magnitude coordinates inconsistent");
+        }
+        require(previous.Get<TParameter<Long64_t>>("source_events")->GetVal()==3, "Analyser lost empty events");
         TNamed("old_pair_output", "stale key").Write();
     }
-    run("/tmp/emissionsource_pairsource_fft.exe", {"synthetic","0"});
+    run(analyser, {"synthetic","0"});
     {
-        TFile replaced((directory / "UrQMD_3d_source_0-10cent_all_synthetic_FFT.root").c_str());
-        require(replaced.Get<TTree>("pairTree")->GetEntries()==4 && !replaced.Get("old_pair_output"), "Analyser did not replace its FFT output");
+        TFile replaced((directory / (stem+".root")).c_str());
+        require(replaced.Get<TTree>("pairTree")->GetEntries()==4 && !replaced.Get("old_pair_output"), "Analyser did not replace its pair output");
     }
-    run("/tmp/emissionsource_pairsource_fft.exe", {"synthetic","0","1"});
-    require(fs::exists(directory / "UrQMD_3d_source_0-10cent_all_synthetic_pos_FFT.root"), "Charge output names collide");
-    std::cout << "PASS analyser signed branches, unchanged projections, empty events, charge names and FFT output replacement\n";
+    require(!fs::exists(directory / (stem+"_FFT.root")), "Analyser duplicated the pair tree");
+    run(analyser, {"synthetic","0","1"});
+    require(fs::exists(directory / (stem+"_pos.root")), "Charge output names collide");
+    transform({stem+".root","--bins","9","--range","4.5"});
+    require(fs::exists(directory / (stem+"_Cq_FFT.root")), "Shared pair tree did not produce C(q)");
+    std::cout << "PASS shared signed pair source, empty events, charge names and transform input\n";
 }
 
 void ktRangeTest() {
-    const double values[] = {ktbins[0]-.01, std::nextafter(ktbins[0], 0.), ktbins[0],
-        kT_center[NKT/2], ktbins[NKT], std::nextafter(ktbins[NKT], 1.), ktbins[NKT]+.05};
+    std::vector<double> values = {std::nextafter(ktbins[0], 0.), ktbins[0]};
+    std::vector<int> expected = {-1, 0};
+    for(int edge=1; edge<NKT; ++edge) {
+        values.push_back(ktbins[edge]); expected.push_back(edge-1);
+        values.push_back(std::nextafter(ktbins[edge], 1.)); expected.push_back(edge);
+    }
+    values.push_back(ktbins[NKT]); expected.push_back(NKT-1);
+    values.push_back(std::nextafter(ktbins[NKT], 1.)); expected.push_back(-1);
     {
         TFile input((directory / "AuAu_ktlimits_tree.root").c_str(), "RECREATE");
         TTree tree("urqmd_tree", "kT range test");
@@ -581,22 +602,27 @@ void ktRangeTest() {
         tree.Write();
     }
     const char* suffix[] = {"", "_strictqLCMS", "_looseqLCMS"};
-    for(int mode=0; mode<2; ++mode) for(int cut=0; cut<3; ++cut) {
-        run(mode ? "/tmp/emissionsource_pairsource_fft.exe" : "/tmp/emissionsource_pairsource_legacy.exe",
-            {"ktlimits",std::to_string(cut)});
-        const std::string filename = std::string("UrQMD_3d_source_0-10cent_all_ktlimits") + suffix[cut] + (mode ? "_FFT.root" : ".root");
+    for(const std::string writer : {"pairsource_urqmd.exe", "legacyhisto_pairsource_urqmd.exe"}) for(int cut=0; cut<3; ++cut) {
+        run((programs.parent_path()/"drho_analyze_urqmd"/writer).string(), {"ktlimits",std::to_string(cut)});
+        const std::string filename = std::string("UrQMD_3d_source_0-10cent_all_ktlimits") + suffix[cut] + ".root";
         TFile input((directory / filename).c_str());
-        const auto rows = readPairs(input.Get<TTree>("pairTree"),mode==1);
-        require(rows.size()==3, "Out-of-range kT pair entered an edge bin");
-        require(rows[0].event==2 && rows[0].kt==0, "Lower kT endpoint was rejected");
-        require(rows[1].event==3 && rows[1].kt==NKT/2, "Interior kT bin changed");
-        require(rows[2].event==4 && rows[2].kt==NKT-1, "Upper kT endpoint was rejected");
+        if(writer=="pairsource_urqmd.exe") {
+            const auto rows = readPairs(input.Get<TTree>("pairTree"),true);
+            require(rows.size()==values.size()-2, "Out-of-range kT pair entered an edge bin");
+            for(size_t i=0; i<rows.size(); ++i)
+                require(rows[i].event==int(i+1) && rows[i].kt==expected[i+1], "Wrong kT bin in pair tree");
+            require(input.Get<TParameter<Long64_t>>("source_events")->GetVal()==Long64_t(values.size()), "Empty events lost after kT cut");
+        } else {
+            for(size_t e=0; e<values.size(); ++e) for(int kt=0; kt<NKT; ++kt) {
+                auto* h = input.Get<TH1F>(Form("D_lcms_ev%zu_ch0_KT%d",e,kt));
+                require(h && h->GetEntries()==(expected[e]==kt), "Wrong kT bin in legacy histogram");
+            }
+        }
         near(input.Get<TParameter<double>>("source_kt_min")->GetVal(),ktbins[0],0.,"Stored kT minimum");
         near(input.Get<TParameter<double>>("source_kt_max")->GetVal(),ktbins[NKT],0.,"Stored kT maximum");
-        require(input.Get<TParameter<Long64_t>>("source_events")->GetVal()==7, "Empty events lost after kT cut");
-        near(input.Get<TH1D>("ktdist")->GetEntries(),7.,0.,"Pre-cut kT diagnostic changed");
+        near(input.Get<TH1D>("ktdist")->GetEntries(),values.size(),0.,"Pre-cut kT diagnostic changed");
     }
-    std::cout << "PASS strict kT range, exact endpoints and adjacent values for both methods/all qLCMS cuts\n";
+    std::cout << "PASS kT endpoints, interior edges and adjacent values for both writers/all qLCMS cuts\n";
 }
 } // namespace
 int main(int argc, char** argv) {

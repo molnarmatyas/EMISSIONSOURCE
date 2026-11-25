@@ -5,10 +5,11 @@ The pair tree stays compact; the TH3D is made only when transforming it.
 
 ## Build and run
 
-Enable FFT in `header_for_all_emissionsource.h`, or build with `FFT=1`:
+Build the shared pair analyser, then enable the FFT programs with `FFT=1`
+or the switch in `header_for_all_emissionsource.h`.
 
 ```bash
-make -C drho_analyze_urqmd FFT=1 pairsource_urqmd.exe
+make -C drho_analyze_urqmd pairsource_urqmd.exe
 make -C FFTmethod FFT=1
 ```
 
@@ -19,14 +20,16 @@ converted particle tree, for example `AuAu_27_tree.root`:
 cd drho_analyze_urqmd
 ./pairsource_urqmd.exe 27 0
 cd ..
-FFTmethod/transform_fft.exe drho_analyze_urqmd/UrQMD_3d_source_0-10cent_all_27_FFT.root
+FFTmethod/transform_fft.exe drho_analyze_urqmd/UrQMD_3d_source_0-10cent_all_27.root
 FFTmethod/CqFit.exe drho_analyze_urqmd/UrQMD_3d_source_0-10cent_all_27_Cq_FFT.root
 ```
 
-The final file ends in `_Cq_fitresults_FFT.root`. FFT outputs are overwritten
-when rerun. All names use `_FFT` to keep them separate from D(rho) results;
-custom `--output` names also get this suffix automatically. The fit uses the
-per-kT limits `fftQmaxFit[NKT]` in `header_for_all_emissionsource.h` by default.
+The analyser writes one shared pair tree for each energy, qLCMS cut and charge
+selection. `transform_fft` first adds the `_FFT` suffix when writing C(q).
+`CqFit` writes `_Cq_fitresults_FFT.root`. Rerunning a stage replaces its output.
+Custom `--output` names for the transformer and fitter also get the FFT suffix.
+The fit uses the per-kT limits `fftQmaxFit[NKT]` in
+`header_for_all_emissionsource.h` by default.
 
 For a batch run, set the switches at the top of `do_all_urqmd.sh`:
 
@@ -43,7 +46,7 @@ do_comparison=true # compare with D(rho) when both final ROOT outputs are availa
 
 Then run `./do_all_urqmd.sh 2` for at most two concurrent jobs. It uses the
 energies listed in `energies_low` and `energies_high`, and overrides the
-header with `FFT=1` (`FFT=0` when `FFTmethod=false`). FFT averages all stored
+header with `FFT=1` when building the FFT programs. FFT averages all stored
 events; the D(rho) averaging/rho-range scans and plotting are skipped.
 Pair trees, C(q) and fit results end up in `analysed/`, with logs in `logfiles/`.
 The script creates all output folders, including `figs/fitting/lcms/FFT`,
@@ -51,8 +54,11 @@ The script creates all output folders, including `figs/fitting/lcms/FFT`,
 directories copied from another machine. The plotting programs also create
 their own output directories when run separately.
 Enabled stages regenerate their outputs, including pair trees already in
-`analysed/`. Set `do_analysis=false` to reuse pair trees in `analysed/` or
-`drho_analyze_urqmd/`, and `do_transform=false` to fit existing C(q) files.
+`analysed/`. Set `do_analysis=false` to reuse the pair trees created by a
+D(rho) run. The transformer looks for the shared filename in `analysed/`
+and then in `drho_analyze_urqmd/`. If both are absent it tries the historical
+`_FFT.root` pair filename in those same directories. Set `do_transform=false`
+to fit existing C(q) files.
 Set `do_final_plots=false` for a transform-only run. For final plotting only,
 turn analysis, conversion, transformation and fitting off, leaving
 `FFT_systematics=true` and `do_final_plots=true`.
@@ -265,7 +271,7 @@ For `S = UrQMD_3d_source_0-10cent_all_<energy>`, these fit files are in `analyse
 Standalone examples (replace the energy with the sample you have):
 
 ```bash
-FFTmethod/transform_fft.exe analysed/UrQMD_3d_source_0-10cent_all_27_FFT.root --binning 1
+FFTmethod/transform_fft.exe analysed/UrQMD_3d_source_0-10cent_all_27.root --binning 1
 FFTmethod/CqFit.exe analysed/UrQMD_3d_source_0-10cent_all_27_Cq_FFT.root --fit-range 1
 FFTmethod/calc_and_plot_syserr_FFT.exe --input-dir analysed --energies 27
 ```
@@ -360,17 +366,29 @@ D(rho) file is opened for reading only.
 
 ## Signs, normalization and D(rho) compatibility
 
-The original branches still store magnitudes. FFT analysis adds the byte
-`rho_osl_signs`: bits 1, 2, 4 indicate negative out, side, long coordinates.
-Three explicit `if` statements in the transformer restore the signs.
-Old trees without this byte need re-analysis from the particle event tree.
+The shared tree stores magnitudes for D(rho) and one byte `rho_osl_signs`
+per pair. Bits 1, 2 and 4 indicate negative out, side and long coordinates.
+The transformer uses these bits to restore the signed vector.
 
-Pair analysis discards kT outside `[ktbins[0], ktbins[NKT]]` (currently
-0.175–0.675 GeV/c), keeping both endpoints. This applies to both methods.
-New files record `source_kt_min` and `source_kt_max`; older files folded
-out-of-range pairs into the edge bins. Those files must be regenerated from
-the particle trees to apply this cut. Enable analysis, transformation and fitting
-in the batch script to regenerate all stages with the new selection.
+Pair analysis accepts kT from 0.175 through 0.675 GeV/c inclusive. Each exact
+interior edge belongs to the lower bin. The diagnostic `ktdist` is filled
+before selection. The historical analyser before commit `e17ad95` clamped
+underflow into bin 0 and overflow into bin 9. That commit fixed the pair-tree
+writer for both build modes. The legacy histogram writer now uses the same cut.
+
+For an existing UrQMD source, inspect the values of the ROOT parameters
+`source_kt_min` and `source_kt_max`, and the branches of `pairTree`.
+
+| Existing source | Reuse |
+| --- | --- |
+| Matching kT bounds and `rho_osl_signs` | Both methods. An older signed `_FFT.root` pair tree can take the shared filename after archiving any existing destination. |
+| Matching bounds, magnitude branches only | Direct D(rho) fits. Rebuild from particles to obtain signs for FFT. |
+| Bounds missing or different | Rerun `pairsource_urqmd` from the particle tree. Historical rows retain only `iKT`, so an edge bin cannot be corrected afterwards. |
+
+Repeat each affected downstream stage, including the systematic variations,
+final figures and comparison. The FFT programs propagate the bounds to C(q)
+and fit files. Existing FFT fits carrying the configured bounds already used
+the corrected selection. The top-level `readme` gives the batch rerun order.
 
 The convention is `C(q) = 1 + Re FFT(D)`, with `hbarc = 0.197327 GeV fm`.
 The source counts are divided by their total **including all flow bins**.
@@ -381,9 +399,8 @@ Events are combined by adding pair counts, as in the original D(rho) method.
 Centrality still comes from the input sample; the analyser retains its
 existing `0-10` label rather than introducing new centrality selection.
 
-The D(rho) fitter can read old trees or the magnitude branches of FFT trees.
-Its optional final argument supplies an explicit input filename. Its usual
-output names and `calc_and_plot_syserr.cpp` remain as before.
+The D(rho) fitter reads the shared filename in `analysed/` by default.
+Its optional final argument supplies an explicit input filename.
 
 ## Comparing D(rho) and FFT
 
