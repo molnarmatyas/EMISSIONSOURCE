@@ -639,7 +639,7 @@ int calc_and_plot_syserr(int energy_to_plot=-1)
                 // Default
                 index = NEVT_AVG_DEFAULT[ienergy];
                 // too low || too high || too high for lowstat (as there the highest is 10000 FIXME if that changes)
-                if(index<=0 || index > NEVTAVGS-1 || (ienergy > NENERGIES_highstat && NEVT_AVGsyst[index] > 5000))
+                if(index<=0 || index >= NEVTAVGS-1 || (ienergy >= NENERGIES_highstat && NEVT_AVGsyst[index] > 5000))
                 {
                     printf("Error: NEVT_AVG_DEFAULT index %d for energy %s is out of range (cannot choose systematic variation) for low-stat energies (min. index 1). Check your configuration in the common header!\n", index, energies[ienergy]);
                     continue;

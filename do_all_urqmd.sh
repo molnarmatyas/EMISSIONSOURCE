@@ -3,12 +3,12 @@
 # Example, if ~40--60 GB RAM & >3 cores available: TODO optimize fitting code to be less memory hungry, while not sacrificing speed
 # time ./do_all_urqmd.sh 3 &> logdoall.log &
 
-# Run ./do_all_urqmd.sh [MAXJOBS]; select stages and method here.
+# Run ./do_all_urqmd.sh [MAXJOBS [ENERGY ...]]; select stages and method here.
 FFTmethod=true # selects FFT + C(q) fits or direct D(rho) fits of the same pair trees
 do_conversion=false # whether to convert from .f19 to root tree files
 do_analysis=false
 do_transform=false # FFT only; false reuses C(q) files already in analysed/
-do_fitting=true # fit C(q) in FFT mode, otherwise run the original Levy fits
+do_fitting=false # fit C(q) in FFT mode, otherwise run the original Levy fits
 FFT_systematics=true # FFT: all three qLCMS cuts, two fit-range and two grid variations
 do_final_plots=true # FFT: combine systematics and draw the final parameter plots
 do_comparison=true # both methods: compare final outputs if both ROOT files exist
@@ -23,11 +23,30 @@ cd "$BASEDIR" || exit 1
 echo "Base directory: $BASEDIR"
 sleep 10
 
-# The splitting has to be set in the common header as well!!!
-energies_low=("3p0" "3p2" "3p5" "3p9" "4p5") # these may be with higher statistics - 100k full instead of 10k
-energies_high=("7p7" "9p2" "11p5" "14p5" "19p6" "27")
-energies=("${energies_low[@]}" "${energies_high[@]}")
+# With no energy arguments, every configured energy goes through the selected stages.
+energy_config=$(bash "$BASEDIR/shellscripts/urqmd_energies.sh") || exit 1
+declare -A highstat
+energies=()
+while read -r energy flag; do
+  [[ -n "$energy" ]] || continue
+  [[ "$flag" == 0 || "$flag" == 1 ]] || { echo "Invalid energy configuration: $energy $flag" >&2; exit 1; }
+  energies+=("$energy")
+  highstat[$energy]=$flag
+done <<< "$energy_config"
+(( ${#energies[@]} )) || { echo "No energies in the common header." >&2; exit 1; }
+if (( $# > 1 )); then energies=("${@:2}"); fi
+energies_low=()
+energies_high=()
+for energy in "${energies[@]}"; do
+  case "${highstat[$energy]-}" in
+    1) energies_low+=("$energy") ;;
+    0) energies_high+=("$energy") ;;
+    *) echo "Unknown or repeated energy: $energy" >&2; exit 1 ;;
+  esac
+  unset 'highstat[$energy]'
+done
 energy_list=$(IFS=,; echo "${energies[*]}")
+echo "Selected energies: $energy_list"
 
 qlcms_types=(0 1 2)
 qlcms_suffixes=("" "_strictqLCMS" "_looseqLCMS")
@@ -280,15 +299,18 @@ nevt_highstat=100000
 nevt_avgs=(10 25 50 100 200 500 1000 5000 10000)
 nevt_avgs_highstat=(20000 25000 50000 100000)
 
-for avg in "${nevt_avgs[@]}"; do
-  echo "Preparing folders for nevt_avg: ${avg}"
-  rm -rf $BASEDIR/figs/fitting/lcms/AVG${avg}/
-  mkdir -p $BASEDIR/figs/fitting/lcms/AVG${avg}/
-done
-for avg in "${nevt_avgs_highstat[@]}"; do
-  echo "Preparing folders for high-statistics nevt_avg: ${avg}"
-  rm -rf $BASEDIR/figs/fitting/lcms/AVG${avg}/
-  mkdir -p $BASEDIR/figs/fitting/lcms/AVG${avg}/
+prepare_fit_dir() {
+  local dir="$BASEDIR/figs/fitting/lcms/$1" energy
+  mkdir -p "$dir" || exit 1
+  if [ "$do_fitting" = true ]; then
+    for energy in "${energies[@]}"; do
+      find "$dir" -maxdepth 1 -type f -name "UrQMD_onedsource_cent0-10_${energy}_ifile*" \
+        \( -name '*.pdf' -o -name '*.png' \) -delete || exit 1
+    done
+  fi
+}
+for avg in "${nevt_avgs[@]}" "${nevt_avgs_highstat[@]}"; do
+  prepare_fit_dir "AVG${avg}"
 done
 
 if [ "$do_fitting" = true ]; then
@@ -334,12 +356,7 @@ done
 
 # qLCMS systematics
 echo "Preparing folders for qLCMS systematics"
-rm -rf $BASEDIR/figs/fitting/lcms/defaultQlcms/
-rm -rf $BASEDIR/figs/fitting/lcms/strictQlcms/
-rm -rf $BASEDIR/figs/fitting/lcms/looseQlcms/
-mkdir -p $BASEDIR/figs/fitting/lcms/defaultQlcms
-mkdir -p $BASEDIR/figs/fitting/lcms/strictQlcms
-mkdir -p $BASEDIR/figs/fitting/lcms/looseQlcms
+for dir in defaultQlcms strictQlcms looseQlcms; do prepare_fit_dir "$dir"; done
 if [ "$do_fitting" = true ]; then
   echo "Starting fitting for qLCMS systematics..."
   for energy in "${energies_low[@]}"; do
@@ -379,12 +396,7 @@ fi # end of qLCMS systematics fitting block
 
 # rhofitmax systematics
 echo "Preparing folders for rhofitmax systematics"
-rm -rf $BASEDIR/figs/fitting/lcms/defaultrhoFitMax/
-rm -rf $BASEDIR/figs/fitting/lcms/strictrhoFitMax/
-rm -rf $BASEDIR/figs/fitting/lcms/looserhoFitMax/
-mkdir -p $BASEDIR/figs/fitting/lcms/defaultrhoFitMax
-mkdir -p $BASEDIR/figs/fitting/lcms/strictrhoFitMax
-mkdir -p $BASEDIR/figs/fitting/lcms/looserhoFitMax
+for dir in defaultrhoFitMax strictrhoFitMax looserhoFitMax; do prepare_fit_dir "$dir"; done
 if [ "$do_fitting" = true ]; then
   echo "Starting fitting for rhofitmax systematics..."
   for energy in "${energies_low[@]}"; do
@@ -442,5 +454,5 @@ compare_methods || exit 1
 # Plot rhofitmax values vs KT, additionally
 #~/.venvs/jupyter/bin/python3.12 rhofitmax_vs_kt_snn.py
 # or:
-python3 rhofitmax_vs_kt_snn.py
+python3 rhofitmax_vs_kt_snn.py "${energies[@]}"
 

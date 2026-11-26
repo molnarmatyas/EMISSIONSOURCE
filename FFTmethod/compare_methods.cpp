@@ -288,7 +288,7 @@ int main(int argc,char** argv)
   sort(selected.begin(),selected.end(),[](TString a,TString b){return energyValue(a)<energyValue(b);});
   vector<EnergyData> data;
   bool missingStat=false;
-  int common=0;
+  int commonEnergies=0;
   for(TString energy : selected) {
     EnergyData d; d.name=energy; d.energy=energyValue(energy);
     for(int m=0; m<2; ++m) for(int q : {0,1,2,3,7}) {
@@ -310,11 +310,14 @@ int main(int argc,char** argv)
       Point radii[]={d.points[m][1][kt],d.points[m][2][kt],d.points[m][3][kt]};
       for(int q=4; q<=6; ++q) d.points[m][q][kt]=derive(radii,q);
     }
+    bool common=false;
     for(int q=0; q<4; ++q) for(int kt=0; kt<NKT; ++kt)
-      if(d.points[0][q][kt].valid && d.points[1][q][kt].valid) ++common;
+      if(d.points[0][q][kt].valid && d.points[1][q][kt].valid) common=true;
+    if(common) ++commonEnergies;
+    else cerr << energy << ": no common valid alpha/radius points in the two final ROOT files.\n";
     data.push_back(d);
   }
-  if(common==0) { cerr << "No common valid alpha/radius points found. Check the energy selection and input graphs.\n"; return 1; }
+  if(commonEnergies==0) { cerr << "No common valid alpha/radius points found. Check the energy selection and input graphs.\n"; return 1; }
   if(missingStat) cerr << "Some D(rho) baseline errors are unavailable and recorded as nan in the CSV.\n";
   cout << "Plot display: connected systematic bands; baseline bars " << (showStatErrors ? "shown" : "hidden")
        << "; stored graph errors and CSV values are retained.\n"
@@ -387,7 +390,7 @@ int main(int argc,char** argv)
   TParameter<int>("comparison_show_baseline_errors",showStatErrors).Write();
   TParameter<int>("comparison_compare_with_STAR",comparewithSTAR).Write();
   output.Close();
-  cout << "Compared " << data.size() << " energies; wrote " << outputName << " and " << csvName << endl;
+  cout << "Compared " << commonEnergies << " of " << data.size() << " selected energies. Wrote " << outputName << " and " << csvName << endl;
   if(makePlots) cout << "Figures: " << plotDir << endl;
   return 0;
 }

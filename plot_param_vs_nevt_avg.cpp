@@ -64,7 +64,8 @@ void plot_param_vs_nevt_avg(int ikt =-1) {
     std::vector<TGraphErrors*> chi2ndf_graphs;
     
     // Colors for different energies
-    int colors[NENERGIES] = {kRed, kBlue, kTeal+3, kMagenta, kOrange+7, kGreen+2, kCyan+2, kViolet+2, kPink+7, kGray+2, kAzure+7};
+    const int colors[] = {kRed, kBlue, kTeal+3, kMagenta, kOrange+7, kGreen+2, kCyan+2, kViolet+2,
+                          kPink+7, kGray+2, kAzure+7, kSpring-6, kOrange+3, kViolet+9, kBlack};
     
     for(size_t e = 0; e < NENERGIES; e++) {
         std::vector<double> alphas, alphaErrs;
@@ -286,7 +287,7 @@ void plot_param_vs_nevt_avg(int ikt =-1) {
         }
             
         // Use solid markers and slightly transparent, thicker lines to connect points
-        int baseCol = colors[e];
+        int baseCol = colors[e % (sizeof(colors) / sizeof(colors[0]))];
         int transCol = TColor::GetColorTransparent(baseCol, 0.4); // 40% opacity
 
         if(g_alpha) {

@@ -37,7 +37,7 @@ const int ikt_indices_to_plot[NIKT_SNN_PLOTS] = {0, 4};
 
 // All final plotters: overlay the existing STAR alpha trend versus energy.
 // This is an analytic reference curve, not experimental points; sqrt(sNN) in GeV.
-const bool comparewithSTAR = true;
+const bool comparewithSTAR = false;
 const char* starAlphaTrendFormula = "0.85 + pow(x, -0.14)";
 
 // Spherical C(q) fit limits in GeV/c, in the same order as kT_center.
@@ -54,8 +54,7 @@ const char* fftBinningSuffix[3] = {"", "_coarseFFT", "_fineFFT"};
 const char* energies[] = {"3p0","3p2","3p5","3p9","4p2","4p5","5p2","6p2","7p2","7p7","9p2","11p5","14p5","19p6","27"};
 const int NENERGIES = static_cast<int>(sizeof(energies) / sizeof(energies[0]));
 const double energydouble[NENERGIES] = {3.0, 3.2, 3.5, 3.9, 4.2, 4.5, 5.2, 6.2, 7.2, 7.7, 9.2, 11.5, 14.5, 19.6, 27.0};
-const int NENERGIES_highstat = 4; // number of the lowest energies with higher statistics (100k instead of 10k evts)
-                                  // change it if you want to use higher statistics for more or fewer energies
+const int NENERGIES_highstat = 9; // direct fits use 100k events through 7.2 GeV, then 10k from 7.7 GeV
 
 // from pairsource_urqmd.cc (avoid leading underscore in global scope)
 const char* qLCMS_cut[3] = {"default", "strict", "loose"};

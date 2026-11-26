@@ -174,6 +174,13 @@ int main(int argc,char** argv) {
       ifstream csv(directory/"results/comparison_FFT.csv"); string content((istreambuf_iterator<char>(csv)),{});
       require(content.find(",0,nan,nan,")!=string::npos,"Missing baseline errors presented as measured zeros");
     }
+    auto partial=args;
+    *next(find(partial.begin(),partial.end(),"--energies"))="3p0,4p2,27";
+    run(partial);
+    ifstream partialLog(directory/"run.log");
+    string report((istreambuf_iterator<char>(partialLog)),{});
+    require(report.find("4p2: no common valid")!=string::npos &&
+            report.find("Compared 2 of 3 selected energies")!=string::npos,"Missing energy was counted as compared");
     run({"--drho",(directory/"missing.root").string(),"--fft",(directory/"fft.root").string(),"--no-plots"},1);
     run({"--drho",(directory/"drho.root").string(),"--fft",(directory/"fft.root").string(),"--energies","5p2","--no-plots"},1);
     run({"--kt","10"},1);

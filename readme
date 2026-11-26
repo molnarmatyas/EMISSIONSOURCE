@@ -7,6 +7,11 @@ After simulation data is ready, in order to run the full analysis:
 
 time ./do_all_urqmd.sh 1 &> allurqmd.log &
 
+The default batch covers all 15 energies in header_for_all_emissionsource.h.
+Pass energy tags after the job count to process a subset. Direct fits use the
+100,000-event scan through 7.2 GeV and 10,000 events from 7.7 GeV onward.
+FFT uses all stored events.
+
 Also keep in mind that the analysis might consume cca. 20 GB of RAM at its peak even on a single core (for 100k events). Before running the analysis, study carefully the comments in the beginning of the do_all_urqmd.sh script.
 
 Both UrQMD fits use one pair tree per energy, qLCMS cut and charge selection.
@@ -38,6 +43,21 @@ regeneration. An existing FFT result carrying the matching kT bounds already
 uses the corrected selection. Set do_comparison=true once both final results
 use that selection. See FFTmethod/README.md for older signed tree
 names, standalone commands and the FFT plotting switches.
+
+Recovery run for 4.2, 5.2, 6.2 and 7.2 GeV using converted particle trees
+
+1. Set FFTmethod=true, do_conversion=false, do_analysis=true, do_transform=true,
+   do_fitting=true and FFT_systematics=true. Set do_final_plots=false and
+   do_comparison=false so existing full summaries are preserved.
+   Run ./do_all_urqmd.sh 2 4p2 5p2 6p2 7p2
+2. For the direct fits, reuse the corrected sources with FFTmethod=false,
+   do_analysis=false, do_conversion=false, do_fitting=true and do_comparison=false.
+   Run ./do_all_urqmd.sh 2 to rebuild the direct results for all energies if
+   the available direct fits predate the kT correction.
+3. With both methods' fits ready, set FFTmethod=true, FFT_systematics=true,
+   do_analysis=false, do_conversion=false, do_transform=false, do_fitting=false,
+   do_final_plots=true and do_comparison=true. Run ./do_all_urqmd.sh 2
+   to combine all 15 energies without repeating the FFT transforms or fits.
 
 BEWARE! Even on 3 threads, the full analysis will run for cca. 770 minutes on 100 000 events, the fitting process (measured with the FFT method) 140 minutes.
 

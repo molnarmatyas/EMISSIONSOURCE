@@ -1,12 +1,17 @@
-# Beware that this does not use the common cpp header 
-# file, so if there is a change in it, this code has to be 
-# updated manually.
+from pathlib import Path
+import subprocess
+import sys
 
 import numpy as np
 import matplotlib.pyplot as plt
 
 kT_center = np.array([0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6, 0.65]);
-energies = np.array([3.0, 3.2, 3.5, 3.9, 4.5, 7.7, 9.2, 11.5, 14.5, 19.6, 27.0]);
+energy_tags = sys.argv[1:]
+if not energy_tags:
+    helper = Path(__file__).resolve().parent / "shellscripts" / "urqmd_energies.sh"
+    config = subprocess.check_output(["bash", helper], text=True)
+    energy_tags = [line.split()[0] for line in config.splitlines() if line.strip()]
+energies = [float(tag.replace("p", ".")) for tag in energy_tags]
 
 rmaxdef = 80.0#72.0
 

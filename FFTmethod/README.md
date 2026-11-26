@@ -44,9 +44,10 @@ do_final_plots=true
 do_comparison=true # compare with D(rho) when both final ROOT outputs are available
 ```
 
-Then run `./do_all_urqmd.sh 2` for at most two concurrent jobs. It uses the
-energies listed in `energies_low` and `energies_high`, and overrides the
-header with `FFT=1` when building the FFT programs. FFT averages all stored
+Then run `./do_all_urqmd.sh 2` for at most two concurrent jobs. The default
+uses every energy in `header_for_all_emissionsource.h`. Energy tags after the
+job count select a subset. The script builds the FFT programs with `FFT=1`.
+FFT averages all stored
 events; the D(rho) averaging/rho-range scans and plotting are skipped.
 Pair trees, C(q) and fit results end up in `analysed/`, with logs in `logfiles/`.
 The script creates all output folders, including `figs/fitting/lcms/FFT`,
@@ -280,9 +281,11 @@ FFTmethod/calc_and_plot_syserr_FFT.exe --input-dir analysed --energies 27
 names override the automatic variation tags, so choose distinct names when
 keeping manual variations. For baseline-only batch runs set
 `FFT_systematics=false`, `FFT_qlcms_cuts=(0)` and `do_final_plots=false`.
-The batch still uses only its `energies_low` and `energies_high` arrays; set
-those arrays to the energies available on the machine. In particular, add
-`5p2` there if you want the manual 5.2 GeV test included in a batch.
+For a targeted rerun, keep both final-output switches (`do_final_plots` and
+`do_comparison`) off to preserve the multi-energy summaries. For example,
+`./do_all_urqmd.sh 2 4p2 5p2 6p2 7p2` runs the enabled stages for those four
+energies. After all fits are available, turn the processing stages off and
+run the final plotters without energy arguments to combine the full set.
 
 The final calculator uses the same default rule as the D(rho) calculator:
 opposite-side deviations contribute separately upwards and downwards;

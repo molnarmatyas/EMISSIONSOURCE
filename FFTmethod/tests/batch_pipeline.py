@@ -3,10 +3,12 @@ from pathlib import Path
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 
-script_source = (Path(__file__).resolve().parents[2] / 'do_all_urqmd.sh').read_text()
+repo = Path(__file__).resolve().parents[2]
+script_source = (repo / 'do_all_urqmd.sh').read_text()
 energies = ['3p0', '27']
 cut_suffixes = ['', '_strictqLCMS', '_looseqLCMS']
 grid_suffixes = ['', '_coarseFFT', '_fineFFT']
@@ -78,7 +80,7 @@ elif name == 'root.exe' and 'calc_and_plot_syserr.cpp(-1)' in args:
 elif name == 'compare_methods.exe':
     assert Path(args[args.index('--drho')+1]) == base/'syserr_results.root'
     assert Path(args[args.index('--fft')+1]) == base/'FFTmethod/results/syserr_results_FFT.root'
-    assert args[args.index('--energies')+1] == '3p0,27'
+    assert args[args.index('--energies')+1] == os.environ['MOCK_EXPECTED_ENERGIES']
     assert (base/'syserr_results.root').read_text() == 'final'
     assert (base/'FFTmethod/results/syserr_results_FFT.root').read_text() == 'final', 'comparison started before final plotting finished'
     if failure == 'comparison': sys.exit(1)
@@ -92,9 +94,9 @@ def stem(energy):
     return 'UrQMD_3d_source_0-10cent_all_' + energy
 
 
-def setup_pairs(base, old_suffix='', folder='drho_analyze_urqmd'):
+def setup_pairs(base, old_suffix='', folder='drho_analyze_urqmd', selected=energies):
     (base/folder).mkdir(exist_ok=True)
-    for energy in energies:
+    for energy in selected:
         for suffix in cut_suffixes:
             (base/folder/(stem(energy)+suffix+old_suffix+'.root')).write_text('pairs')
 
@@ -122,10 +124,12 @@ def setup_final_outputs(base, drho=True, fft=True):
         (base/'FFTmethod/results/syserr_results_FFT.root').write_text('final')
 
 
-def run_case(label, settings=None, setup=None, fail='', expected=0):
+def run_case(label, settings=None, setup=None, fail='', expected=0, requested=energies, expected_energies=None):
     base = Path(tempfile.mkdtemp(prefix='fft_batch_'+label+'_', dir='/tmp'))
-    for folder in ['bin','drho_analyze_urqmd','FFTmethod','levyfit/exe']:
+    for folder in ['bin','drho_analyze_urqmd','FFTmethod','levyfit/exe','shellscripts']:
         (base/folder).mkdir(parents=True, exist_ok=True)
+    for name in ['header_for_all_emissionsource.h','shellscripts/urqmd_energies.sh']:
+        shutil.copyfile(repo/name,base/name)
     for executable in ['bin/make','bin/sleep','bin/root.exe','drho_analyze_urqmd/pairsource_urqmd.exe',
                        'drho_analyze_urqmd/converter_f19.exe','FFTmethod/transform_fft.exe','FFTmethod/CqFit.exe',
                        'FFTmethod/calc_and_plot_syserr_FFT.exe','FFTmethod/compare_methods.exe','levyfit/exe/EbE_or_Eavg_1d3d_fit.exe']:
@@ -135,20 +139,19 @@ def run_case(label, settings=None, setup=None, fail='', expected=0):
     assert not (base/'figs').exists()
     (base/'rhofitmax_vs_kt_snn.py').write_text('pass\n')
     config = dict(FFTmethod='true',do_conversion='false',do_analysis='true',do_transform='true',do_fitting='true',
-                  FFT_systematics='true',do_final_plots='true',do_comparison='true',FFT_qlcms_cuts='(0 1 2)',
-                  energies_low='("3p0")',energies_high='("27")')
+                  FFT_systematics='true',do_final_plots='true',do_comparison='true',FFT_qlcms_cuts='(0 1 2)')
     config.update(settings or {})
     script = script_source
     for key,value in config.items():
         script,count = re.subn('^'+key+'=.*$',key+'='+value,script,flags=re.M)
         assert count == 1, key
     (base/'do_all_urqmd.sh').write_text(script)
-    for energy in energies:
+    for energy in (expected_energies or requested):
         (base/'drho_analyze_urqmd'/('AuAu_'+energy+'_tree.root')).write_text('particles')
     if setup: setup(base)
-    env = dict(os.environ,MOCK_BASE=str(base),MOCK_FAIL=fail)
+    env = dict(os.environ,MOCK_BASE=str(base),MOCK_FAIL=fail,MOCK_EXPECTED_ENERGIES=','.join(expected_energies or requested))
     env['PATH'] = str(base/'bin')+':'+env['PATH']
-    result = subprocess.run(['bash',str(base/'do_all_urqmd.sh'),'2'],cwd='/tmp',env=env,capture_output=True,text=True,timeout=60)
+    result = subprocess.run(['bash',str(base/'do_all_urqmd.sh'),'2',*requested],cwd='/tmp',env=env,capture_output=True,text=True,timeout=60)
     (base/'run.log').write_text(result.stdout+result.stderr)
     assert result.returncode == expected, (label,result.returncode,result.stdout,result.stderr,str(base))
     calls = [json.loads(line) for line in (base/'calls.log').read_text().splitlines()] if (base/'calls.log').exists() else []
@@ -201,6 +204,21 @@ base,calls = run_case('reuse_shared_direct_input',{'FFTmethod':'false','do_analy
                       setup=lambda base:setup_pairs(base,folder='analysed'))
 assert any(name=='EbE_or_Eavg_1d3d_fit.exe' for name,args in calls)
 assert not any(name=='pairsource_urqmd.exe' for name,args in calls)
+boundary = ['7p2','7p7']
+def setup_boundary(base):
+    setup_pairs(base,folder='analysed',selected=boundary)
+    folder = base/'figs/fitting/lcms/AVG10'
+    folder.mkdir(parents=True)
+    for energy in ['7p2','27']:
+        (folder/f'UrQMD_onedsource_cent0-10_{energy}_ifile1_test.pdf').touch()
+
+base,calls = run_case('direct_event_counts',{'FFTmethod':'false','do_analysis':'false'},
+                      setup=setup_boundary,requested=boundary)
+fits = [args for name,args in calls if name=='EbE_or_Eavg_1d3d_fit.exe']
+assert {(a[1],a[3]) for a in fits} == {('7p2','100000'),('7p7','10000')}
+assert {a[1] for a in fits if a[4]=='100000'} == {'7p2'}
+assert (base/'figs/fitting/lcms/AVG10/UrQMD_onedsource_cent0-10_27_ifile1_test.pdf').exists()
+assert not (base/'figs/fitting/lcms/AVG10/UrQMD_onedsource_cent0-10_7p2_ifile1_test.pdf').exists()
 
 base,calls = run_case('comparison_after_fft',setup=lambda base:setup_final_outputs(base,fft=False))
 names = [name for name,args in calls]
@@ -215,6 +233,16 @@ assert any(name=='compare_methods.exe' for name,args in calls)
 assert [name for name,args in calls][-1] == 'compare_methods.exe'
 
 comparison_only = dict(do_analysis='false',do_conversion='false',do_transform='false',do_fitting='false',do_final_plots='false')
+all_energies = '3p0 3p2 3p5 3p9 4p2 4p5 5p2 6p2 7p2 7p7 9p2 11p5 14p5 19p6 27'.split()
+base,calls = run_case('all_energies_by_default',comparison_only,setup=setup_final_outputs,requested=[],expected_energies=all_energies)
+assert any(name=='compare_methods.exe' for name,args in calls)
+missing = ['4p2','5p2','6p2','7p2']
+base,calls = run_case('four_energy_recovery',{'do_fitting':'false','do_final_plots':'false','do_comparison':'false'},requested=missing)
+assert {(args[0],args[1]) for name,args in calls if name=='pairsource_urqmd.exe'} == {(e,str(c)) for e in missing for c in range(3)}
+assert sum(name=='transform_fft.exe' for name,args in calls) == 5*len(missing)
+for invalid in [['5p2','5p2'],['unknown']]:
+    base,calls = run_case('bad_energy',comparison_only,requested=invalid,expected=1)
+    assert not calls
 base,calls = run_case('comparison_only',comparison_only,setup=setup_final_outputs)
 assert [name for name,args in calls] == ['make','compare_methods.exe']
 assert 'compare_methods.exe' in calls[0][1]
