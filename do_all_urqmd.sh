@@ -4,11 +4,11 @@
 # time ./do_all_urqmd.sh 3 &> logdoall.log &
 
 # Run ./do_all_urqmd.sh [MAXJOBS [ENERGY ...]]; select stages and method here.
-FFTmethod=true # selects FFT + C(q) fits or direct D(rho) fits of the same pair trees
+FFTmethod=false # selects FFT + C(q) fits or direct D(rho) fits of the same pair trees
 do_conversion=false # whether to convert from .f19 to root tree files
 do_analysis=false
 do_transform=false # FFT only; false reuses C(q) files already in analysed/
-do_fitting=false # fit C(q) in FFT mode, otherwise run the original Levy fits
+do_fitting=true # fit C(q) in FFT mode, otherwise run the original Levy fits
 FFT_systematics=true # FFT: all three qLCMS cuts, two fit-range and two grid variations
 do_final_plots=true # FFT: combine systematics and draw the final parameter plots
 do_comparison=true # both methods: compare final outputs if both ROOT files exist
@@ -81,6 +81,14 @@ compare_methods() {
     fi
   done
   if [ "$missing" = true ]; then return 0; fi
+  local fit
+  for fit in "$BASEDIR"/levyfit/results/UrQMD_onedfitresults_lcms_cent0-10_*.root; do
+    if [[ "$fit" -nt "$drho" ]]; then
+      echo "Warning: direct fits in levyfit/results are newer than syserr_results.root. The comparison uses the saved D(rho) summary." >&2
+      echo "To refresh it from the intended fits, run from the repository root: root -l -b -q 'calc_and_plot_syserr.cpp(-1)'" >&2
+      break
+    fi
+  done
   make -C "$BASEDIR/FFTmethod" compare_methods.exe || return 1
   echo "Comparing D(rho) and FFT for energies: $energy_list"
   "$BASEDIR/FFTmethod/compare_methods.exe" --drho "$drho" --fft "$fft" --energies "$energy_list" \
@@ -88,61 +96,90 @@ compare_methods() {
       echo "Method comparison failed; see logfiles/comparison_Drho_FFT.log."
       return 1
     }
+  grep '^Compared ' "$BASEDIR/logfiles/comparison_Drho_FFT.log"
   echo "Comparison figures: figs/comparison/Drho_FFT/; ROOT/CSV: FFTmethod/results/comparison_Drho_FFT.*"
 }
 
 # JOB CONTROL ------
-# Enable job control so `jobs` builtin works inside this script
+# Give each background job its own process group for cleanup on exit.
 set -m
 
-# Ensure background children are killed if the script exits or is interrupted
-trap 'echo "Script exiting - terminating background jobs..."; jobs -p | xargs -r kill; wait' EXIT SIGINT SIGTERM
+terminate_jobs() {
+  local pid
+  for pid in $(jobs -pr) $(jobs -ps); do
+    kill -TERM -- "-$pid" 2>/dev/null
+    kill -CONT -- "-$pid" 2>/dev/null
+  done
+  wait
+}
+trap terminate_jobs EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # Simple job limiter: keep at most MAXJOBS background processes in this script
-# Usage: ./do_all_urqmd.sh [MAXJOBS]  (optional). Default is 3 to be safe with memory.
+# Usage: ./do_all_urqmd.sh [MAXJOBS]  (optional). Default is 1 to be safe with memory.
 if [ -n "$1" ]; then
   MAXJOBS="$1"
 else
-  MAXJOBS=3
+  MAXJOBS=1
 fi
 echo "MAXJOBS set to $MAXJOBS"
 if ! [[ "$MAXJOBS" =~ ^[1-9][0-9]*$ ]]; then
   echo "MAXJOBS must be a positive integer."
   exit 1
 fi
-limit_jobs() {
-  # Wait while number of background jobs is >= MAXJOBS
-  while [ "$(jobs -p | wc -l)" -ge "$MAXJOBS" ]; do
+job_pids=()
+stage_status=0
+wait_for_job() {
+  local status=0
+  # A stopped worker still owns its slot. Wait for termination before reusing it.
+  set +m
+  wait "$1" || status=$?
+  set -m
+  case "$status" in
+    0) ;;
+    2) if [[ "$stage_status" == 0 ]]; then stage_status=2; fi ;;
+    *) stage_status=1 ;;
+  esac
+}
+
+track_job() {
+  job_pids+=("$1")
+  if (( ${#job_pids[@]} < MAXJOBS )); then return; fi
+
+  # At capacity, reap one worker before the caller can launch another.
+  # With one slot, wait directly. With several, any finished PID frees a slot.
+  local i
+  while true; do
+    for i in "${!job_pids[@]}"; do
+      if [[ "$MAXJOBS" == 1 ]] || ! kill -0 "${job_pids[i]}" 2>/dev/null; then
+        wait_for_job "${job_pids[i]}"
+        unset 'job_pids[i]'
+        return
+      fi
+    done
     sleep 2
   done
 }
 
-# Wait for every job in a conversion/analysis/FFT stage and report failures.
-job_pids=()
 wait_for_stage() {
-  local failed=0 status
-  for pid in "${job_pids[@]}"; do
-    if wait "$pid"; then :; else
-      status=$?
-      if [ "$status" -eq 2 ] && [ "$failed" -ne 1 ]; then failed=2; else failed=1; fi
-    fi
-  done
+  local pid result
+  for pid in "${job_pids[@]}"; do wait_for_job "$pid"; done
   job_pids=()
-  return "$failed"
+  result=$stage_status
+  stage_status=0
+  return "$result"
 }
 
 wait_for_drho_fits() {
   wait_for_stage || { echo "D(rho) fitting failed; see logfiles/fit_log_*.log."; exit 1; }
 }
 
-# Helper to run a command in background and redirect stdout/stderr to logfile
-run_bg() {
-  local cmd="$1"
-  local logfile="$2"
-  eval "$cmd" &> "$logfile" &
-  job_pids+=("$!")
-  # throttle
-  limit_jobs
+run_drho_fit() {
+  local energy=$1 events=$2 avg=$3 cut=$4 fitmax=$5 log_tag=$6
+  (cd "$BASEDIR/levyfit" && exec exe/EbE_or_Eavg_1d3d_fit.exe 11 "$energy" 1 "$events" "$avg" "$cut" "$fitmax" 1) \
+    > "$BASEDIR/logfiles/fit_log_${energy}_${log_tag}.log" 2>&1 &
+  track_job "$!"
 }
 
 # Move files matching a glob pattern only if matches exist.
@@ -171,8 +208,7 @@ if [ "$do_conversion" = true ]; then
   for ienergy in "${energies[@]}"; do
     echo "Converting .f19 to .root for energy: ${ienergy}"
     ./converter_f19.exe "${ienergy}"  &> "${ienergy}.log" &
-    job_pids+=("$!")
-    limit_jobs
+    track_job "$!"
   done
   wait_for_stage || { echo "Conversion failed; see converter logs."; exit 1; }
 fi
@@ -183,8 +219,7 @@ if [ "$do_analysis" = true ]; then
     echo "Creating source for energy: ${ienergy}"
     for cut in "${qlcms_types[@]}"; do
       ./pairsource_urqmd.exe "$ienergy" "$cut" > "$BASEDIR/logfiles/analysis_${ienergy}${qlcms_suffixes[$cut]}.log" 2>&1 &
-      job_pids+=("$!")
-      limit_jobs
+      track_job "$!"
     done
   done
   wait_for_stage || { echo "Pair analysis failed; see logfiles/analysis_*.log."; exit 1; }
@@ -264,8 +299,7 @@ if [ "$FFTmethod" = true ]; then
       fi
       exit "$fft_fit_status"
     ) &
-    job_pids+=("$!")
-    limit_jobs
+    track_job "$!"
   done
   wait_for_stage
   fft_status=$?
@@ -321,11 +355,11 @@ if [ "$do_fitting" = true ]; then
     for energy in "${energies_low[@]}"; do
       echo "Fitting for high-statistics energy ${energy}"
       # Run the fit and then move produced AVG images into their folder only after the fit finishes
-      run_bg "cd \"$BASEDIR/levyfit\" && exe/EbE_or_Eavg_1d3d_fit.exe 11 \"${energy}\" 1 ${nevt_highstat} ${avg} 0 0 1" "$BASEDIR/logfiles/fit_log_${energy}_nevtavg${avg}.log"
+      run_drho_fit "$energy" "$nevt_highstat" "$avg" 0 0 "nevtavg${avg}"
     done
     for energy in "${energies_high[@]}"; do
       echo "Fitting for energy ${energy}"
-      run_bg "cd \"$BASEDIR/levyfit\" && exe/EbE_or_Eavg_1d3d_fit.exe 11 \"${energy}\" 1 ${nevt} ${avg} 0 0 1" "$BASEDIR/logfiles/fit_log_${energy}_nevtavg${avg}.log"
+      run_drho_fit "$energy" "$nevt" "$avg" 0 0 "nevtavg${avg}"
     done
     wait_for_drho_fits
     move_matching_png "$BASEDIR/figs/fitting/lcms/*AVG${avg}*.png" "$BASEDIR/figs/fitting/lcms/AVG${avg}"
@@ -336,7 +370,7 @@ if [ "$do_fitting" = true ]; then
     echo "Fitting for >10k nevt_avg: ${avg}"
     for energy in "${energies_low[@]}"; do
       echo "Fitting for high-statistics energy ${energy} with nevt_avg: ${avg}"
-      run_bg "cd \"$BASEDIR/levyfit\" && exe/EbE_or_Eavg_1d3d_fit.exe 11 \"${energy}\" 1 ${nevt_highstat} ${avg} 0 0 1" "$BASEDIR/logfiles/fit_log_${energy}_nevtavg${avg}_highstat.log"
+      run_drho_fit "$energy" "$nevt_highstat" "$avg" 0 0 "nevtavg${avg}_highstat"
     done
     wait_for_drho_fits
     move_matching_png "$BASEDIR/figs/fitting/lcms/*AVG${avg}*.png" "$BASEDIR/figs/fitting/lcms/AVG${avg}"
@@ -362,9 +396,9 @@ if [ "$do_fitting" = true ]; then
   for energy in "${energies_low[@]}"; do
     echo "Fitting for qLCMS systematics, energy ${energy}"
     # Parallel execution
-    run_bg "cd \"$BASEDIR/levyfit\" && exe/EbE_or_Eavg_1d3d_fit.exe 11 \"${energy}\" 1 ${nevt_highstat} ${nevt_avg_default} 0 0 1" "$BASEDIR/logfiles/fit_log_${energy}_defaultqLCMS.log"
-    run_bg "cd \"$BASEDIR/levyfit\" && exe/EbE_or_Eavg_1d3d_fit.exe 11 \"${energy}\" 1 ${nevt_highstat} ${nevt_avg_default} 1 0 1" "$BASEDIR/logfiles/fit_log_${energy}_strictqLCMS.log"
-    run_bg "cd \"$BASEDIR/levyfit\" && exe/EbE_or_Eavg_1d3d_fit.exe 11 \"${energy}\" 1 ${nevt_highstat} ${nevt_avg_default} 2 0 1" "$BASEDIR/logfiles/fit_log_${energy}_looseqLCMS.log"
+    run_drho_fit "$energy" "$nevt_highstat" "$nevt_avg_default" 0 0 "defaultqLCMS"
+    run_drho_fit "$energy" "$nevt_highstat" "$nevt_avg_default" 1 0 "strictqLCMS"
+    run_drho_fit "$energy" "$nevt_highstat" "$nevt_avg_default" 2 0 "looseqLCMS"
     # We started up to 3 jobs here; throttle will keep the overall concurrency <= MAXJOBS
     # Wait here to ensure all qLCMS systematics for this energy finish before moving on
     wait_for_drho_fits
@@ -380,9 +414,9 @@ if [ "$do_fitting" = true ]; then
   done
   for energy in "${energies_high[@]}"; do
     echo "Fitting for qLCMS systematics, energy ${energy}"
-    run_bg "cd \"$BASEDIR/levyfit\" && exe/EbE_or_Eavg_1d3d_fit.exe 11 \"${energy}\" 1 ${nevt} ${nevt_avg_default} 0 0 1" "$BASEDIR/logfiles/fit_log_${energy}_defaultqLCMS.log"
-    run_bg "cd \"$BASEDIR/levyfit\" && exe/EbE_or_Eavg_1d3d_fit.exe 11 \"${energy}\" 1 ${nevt} ${nevt_avg_default} 1 0 1" "$BASEDIR/logfiles/fit_log_${energy}_strictqLCMS.log"
-    run_bg "cd \"$BASEDIR/levyfit\" && exe/EbE_or_Eavg_1d3d_fit.exe 11 \"${energy}\" 1 ${nevt} ${nevt_avg_default} 2 0 1" "$BASEDIR/logfiles/fit_log_${energy}_looseqLCMS.log"
+    run_drho_fit "$energy" "$nevt" "$nevt_avg_default" 0 0 "defaultqLCMS"
+    run_drho_fit "$energy" "$nevt" "$nevt_avg_default" 1 0 "strictqLCMS"
+    run_drho_fit "$energy" "$nevt" "$nevt_avg_default" 2 0 "looseqLCMS"
     wait_for_drho_fits
     move_matching_png "$BASEDIR/figs/fitting/lcms/*strictqLCMS*.png" "$BASEDIR/figs/fitting/lcms/strictQlcms"
     move_matching_png "$BASEDIR/figs/fitting/lcms/*strictqLCMS*.pdf" "$BASEDIR/figs/fitting/lcms/strictQlcms"
@@ -402,9 +436,9 @@ if [ "$do_fitting" = true ]; then
   for energy in "${energies_low[@]}"; do
     echo "Fitting for rhofitmax systematics, energy ${energy}"
     # Parallel execution
-    run_bg "cd \"$BASEDIR/levyfit\" && exe/EbE_or_Eavg_1d3d_fit.exe 11 \"${energy}\" 1 ${nevt_highstat} ${nevt_avg_default} 0 0 1" "$BASEDIR/logfiles/fit_log_${energy}_defaultrhoFitMax.log"
-    run_bg "cd \"$BASEDIR/levyfit\" && exe/EbE_or_Eavg_1d3d_fit.exe 11 \"${energy}\" 1 ${nevt_highstat} ${nevt_avg_default} 0 1 1" "$BASEDIR/logfiles/fit_log_${energy}_strictrhoFitMax.log"
-    run_bg "cd \"$BASEDIR/levyfit\" && exe/EbE_or_Eavg_1d3d_fit.exe 11 \"${energy}\" 1 ${nevt_highstat} ${nevt_avg_default} 0 2 1" "$BASEDIR/logfiles/fit_log_${energy}_looserhoFitMax.log"
+    run_drho_fit "$energy" "$nevt_highstat" "$nevt_avg_default" 0 0 "defaultrhoFitMax"
+    run_drho_fit "$energy" "$nevt_highstat" "$nevt_avg_default" 0 1 "strictrhoFitMax"
+    run_drho_fit "$energy" "$nevt_highstat" "$nevt_avg_default" 0 2 "looserhoFitMax"
     wait_for_drho_fits
     # Move remaining default
     move_matching_png "$BASEDIR/figs/fitting/lcms/*strictrhoFitMax*.png" "$BASEDIR/figs/fitting/lcms/strictrhoFitMax"
@@ -417,9 +451,9 @@ if [ "$do_fitting" = true ]; then
   done
   for energy in "${energies_high[@]}"; do
     echo "Fitting for rhofitmax systematics, energy ${energy}"
-    run_bg "cd \"$BASEDIR/levyfit\" && exe/EbE_or_Eavg_1d3d_fit.exe 11 \"${energy}\" 1 ${nevt} ${nevt_avg_default} 0 0 1" "$BASEDIR/logfiles/fit_log_${energy}_defaultrhoFitMax.log"
-    run_bg "cd \"$BASEDIR/levyfit\" && exe/EbE_or_Eavg_1d3d_fit.exe 11 \"${energy}\" 1 ${nevt} ${nevt_avg_default} 0 1 1" "$BASEDIR/logfiles/fit_log_${energy}_strictrhoFitMax.log"
-    run_bg "cd \"$BASEDIR/levyfit\" && exe/EbE_or_Eavg_1d3d_fit.exe 11 \"${energy}\" 1 ${nevt} ${nevt_avg_default} 0 2 1" "$BASEDIR/logfiles/fit_log_${energy}_looserhoFitMax.log"
+    run_drho_fit "$energy" "$nevt" "$nevt_avg_default" 0 0 "defaultrhoFitMax"
+    run_drho_fit "$energy" "$nevt" "$nevt_avg_default" 0 1 "strictrhoFitMax"
+    run_drho_fit "$energy" "$nevt" "$nevt_avg_default" 0 2 "looserhoFitMax"
     wait_for_drho_fits
     move_matching_png "$BASEDIR/figs/fitting/lcms/*strictrhoFitMax*.png" "$BASEDIR/figs/fitting/lcms/strictrhoFitMax"
     move_matching_png "$BASEDIR/figs/fitting/lcms/*strictrhoFitMax*.pdf" "$BASEDIR/figs/fitting/lcms/strictrhoFitMax"

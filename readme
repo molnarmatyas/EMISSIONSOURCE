@@ -54,7 +54,13 @@ Recovery run for 4.2, 5.2, 6.2 and 7.2 GeV using converted particle trees
    do_analysis=false, do_conversion=false, do_fitting=true and do_comparison=false.
    Run ./do_all_urqmd.sh 2 to rebuild the direct results for all energies if
    the available direct fits predate the kT correction.
-3. With both methods' fits ready, set FFTmethod=true, FFT_systematics=true,
+3. If the direct fits were copied into levyfit/results after the direct batch
+   finished, rebuild their summary from the repository root before comparing:
+       root -l -b -q 'calc_and_plot_syserr.cpp(-1)'
+   The method comparison reads the saved direct summary in syserr_results.root.
+   Check source_kt_min and source_kt_max in the direct fits themselves before
+   using them as corrected results. Copying older fits can give them new timestamps.
+4. With both methods' fits ready, set FFTmethod=true, FFT_systematics=true,
    do_analysis=false, do_conversion=false, do_transform=false, do_fitting=false,
    do_final_plots=true and do_comparison=true. Run ./do_all_urqmd.sh 2
    to combine all 15 energies without repeating the FFT transforms or fits.

@@ -74,6 +74,12 @@ elif name == 'EbE_or_Eavg_1d3d_fit.exe':
     if failure == 'drho_fit': sys.exit(1)
     suffix = ['', '_strictqLCMS', '_looseqLCMS'][int(args[5])]
     assert (base/'analysed'/(prefix+args[1]+suffix+'.root')).read_text() == 'pairs'
+    if os.environ.get('MOCK_TIME_FITS'):
+        start = time.monotonic_ns()
+        time.sleep(.1)
+        end = time.monotonic_ns()
+        with (base/'fit_times.log').open('a') as log:
+            print(start, end, file=log)
 elif name == 'root.exe' and 'calc_and_plot_syserr.cpp(-1)' in args:
     if failure == 'drho_final': sys.exit(1)
     (base/'syserr_results.root').write_text('final')
@@ -124,7 +130,8 @@ def setup_final_outputs(base, drho=True, fft=True):
         (base/'FFTmethod/results/syserr_results_FFT.root').write_text('final')
 
 
-def run_case(label, settings=None, setup=None, fail='', expected=0, requested=energies, expected_energies=None):
+def run_case(label, settings=None, setup=None, fail='', expected=0, requested=energies, expected_energies=None,
+             max_jobs=2, time_fits=False):
     base = Path(tempfile.mkdtemp(prefix='fft_batch_'+label+'_', dir='/tmp'))
     for folder in ['bin','drho_analyze_urqmd','FFTmethod','levyfit/exe','shellscripts']:
         (base/folder).mkdir(parents=True, exist_ok=True)
@@ -150,8 +157,9 @@ def run_case(label, settings=None, setup=None, fail='', expected=0, requested=en
         (base/'drho_analyze_urqmd'/('AuAu_'+energy+'_tree.root')).write_text('particles')
     if setup: setup(base)
     env = dict(os.environ,MOCK_BASE=str(base),MOCK_FAIL=fail,MOCK_EXPECTED_ENERGIES=','.join(expected_energies or requested))
+    if time_fits: env['MOCK_TIME_FITS'] = '1'
     env['PATH'] = str(base/'bin')+':'+env['PATH']
-    result = subprocess.run(['bash',str(base/'do_all_urqmd.sh'),'2',*requested],cwd='/tmp',env=env,capture_output=True,text=True,timeout=60)
+    result = subprocess.run(['bash',str(base/'do_all_urqmd.sh'),str(max_jobs),*requested],cwd='/tmp',env=env,capture_output=True,text=True,timeout=60)
     (base/'run.log').write_text(result.stdout+result.stderr)
     assert result.returncode == expected, (label,result.returncode,result.stdout,result.stderr,str(base))
     calls = [json.loads(line) for line in (base/'calls.log').read_text().splitlines()] if (base/'calls.log').exists() else []
@@ -237,6 +245,19 @@ all_energies = '3p0 3p2 3p5 3p9 4p2 4p5 5p2 6p2 7p2 7p7 9p2 11p5 14p5 19p6 27'.s
 base,calls = run_case('all_energies_by_default',comparison_only,setup=setup_final_outputs,requested=[],expected_energies=all_energies)
 assert any(name=='compare_methods.exe' for name,args in calls)
 missing = ['4p2','5p2','6p2','7p2']
+for limit in [1,2]:
+    base,calls = run_case('direct_limit_'+str(limit), {'FFTmethod':'false','do_analysis':'false'},
+                          setup=lambda base:setup_pairs(base,folder='analysed',selected=missing),
+                          requested=missing,max_jobs=limit,time_fits=True)
+    intervals = [tuple(map(int, line.split())) for line in (base/'fit_times.log').read_text().splitlines()]
+    assert len(intervals) == 19 * len(missing)  # 13 event averages and 6 systematic fits per energy
+    events = [(start, 1) for start,end in intervals] + [(end, -1) for start,end in intervals]
+    active = peak = 0
+    for _, change in sorted(events):
+        active += change
+        peak = max(peak, active)
+    assert peak == limit, (limit, peak)
+    print(f'{len(intervals)} direct fits, MAXJOBS={limit}, peak concurrent fits={peak}')
 base,calls = run_case('four_energy_recovery',{'do_fitting':'false','do_final_plots':'false','do_comparison':'false'},requested=missing)
 assert {(args[0],args[1]) for name,args in calls if name=='pairsource_urqmd.exe'} == {(e,str(c)) for e in missing for c in range(3)}
 assert sum(name=='transform_fft.exe' for name,args in calls) == 5*len(missing)
