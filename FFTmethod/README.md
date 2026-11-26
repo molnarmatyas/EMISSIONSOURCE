@@ -212,9 +212,10 @@ out/side/long panels, black C(q) points, and a red curve from the single 3D fit.
 The data are central-axis slices `(q_out,0,0)`, `(0,q_side,0)`, `(0,0,q_long)`.
 The model is solid inside `|q| <= qmax` and dashed outside. The displayed C(q)
 errors use the same `sqrt(chi2_raw/NDF)` scaling as the fit. Annotations show
-the fitted parameters, rescaled and raw chi-square ratios, fit status and any
-parameter-limit flag; the normalized ratio is labelled as such.
-Energy, centrality and the analysis qLCMS-cut label come from the input metadata.
+the fitted parameters with their residual-rescaled errors rounded to one significant
+digit. At a λ* boundary the panel labels the limit and omits its symmetric
+Hessian error. Fit diagnostics remain in the result tree. Energy, centrality
+and the selection on Q²_LCMS/mT come from the input sample and cut setting.
 
 When run from the repository root (as the batch script does), figures go to:
 
@@ -322,7 +323,7 @@ The outputs are separate from the D(rho) results:
   `mT_overlay_alpha_FFT` and `mT_overlay_lambda_FFT` show the other parameters.
   Collision-energy figures combine the selected `ikt_indices_to_plot` curves:
   `sNN_alpha_FFT`, `sNN_lambda_FFT` and the three-panel `sNN_radii_FFT`.
-  Their legends show compact mT ranges in MeV/c², calculated from the pion mass
+  Their legends show compact mT ranges in GeV/c², calculated from the pion mass
   and the kT-bin edges using `mT = sqrt(kT² + m_pi²)`.
   No kT bins are averaged together. All figures are PNG/PDF. Central values
   form connected lines; filled bands connect the systematic-error edges, as
@@ -453,7 +454,7 @@ lines, open markers and `\\` hatching. In kT figures the methods are red and blu
 In energy figures color identifies the selected kT group, while marker shape,
 line style and hatching identify the method. With the default two kT bins, four
 curves share each energy panel and the framed legend identifies each one.
-The comparison legend lists the method and mT-bin range, with `mT [MeV/c²]`
+The comparison legend lists the method and mT-bin range, with `mT [GeV/c²]`
 given once in the legend header. The selected bins and numerical coordinates
 still follow the same kT configuration.
 Lines guide the eye. Connected bands show systematic uncertainties. The global
@@ -472,12 +473,14 @@ The averaged radius is defined consistently here as
 `R_RMS = sqrt((Rout² + Rside² + Rlong²)/3)`, computed from each method's reported
 radii. It does not average over kT or energies. In D(rho) this can differ from
 the saved `R` graph, which averages per-fit RMS radii over event groups.
-Derived errors use first-order propagation of the saved marginal errors,
-separately for baseline and systematic uncertainties. Negative derivatives
-swap the asymmetric error directions (for example, increasing Rside decreases
-Rout/Rside). Radius correlations are unavailable in these final graphs and are
-neglected, so the derived uncertainty bands are approximations. This convention
-is documented here and in the output metadata/log rather than on the figures.
+For the squared-radius difference, each final plotter computes Rout² − Rside²
+using the two radii from the same variation. Shifts are combined within each
+source using the same up/down rule as the fitted parameters, then in quadrature
+across sources. The comparison reads these signed values and bands from
+`Rout2_minus_Rside2_syserr_<energy>` (with `_FFT` for FFT). Regenerate older
+summaries to obtain the difference band. Baseline bars for derived quantities
+and the ratio and RMS systematic bands use first-order marginal-error
+propagation, with error directions swapped for negative derivatives.
 
 The plotted graphs, canvases, input filenames and conventions are saved in
 `FFTmethod/results/comparison_Drho_FFT.root`, with a tidy CSV beside it.

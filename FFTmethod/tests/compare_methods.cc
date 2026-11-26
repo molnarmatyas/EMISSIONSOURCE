@@ -59,6 +59,15 @@ void makeFinal(int method,bool baseline=true) {
     sys.Write(parameter+"_syserr_"+energy+suffix);
     if(baseline) stat.Write(parameter+"_stat_"+energy+suffix);
   }
+  if(baseline) for(const char* energy : {"3p0","27"}) {
+    TGraphAsymmErrors band;
+    for(int kt=0; kt<NKT; ++kt) {
+      double side=5.+.1*method, out=(kt==1 ? side : 4.+.1*method);
+      band.SetPoint(kt,sqrt(kT_center[kt]*kT_center[kt]+Mass2_pi),out*out-side*side);
+      band.SetPointError(kt,0.,0.,.17,.29);
+    }
+    band.Write(Form("Rout2_minus_Rside2_syserr_%s%s",energy,method==0 ? "" : "_FFT"));
+  }
   if(method==1) TParameter<int>("fft_systematics_complete",1).Write();
   TParameter<int>("input_untouched",42).Write();
 }
@@ -123,8 +132,8 @@ int main(int argc,char** argv) {
       near(ratio->GetErrorYlow(0),sqrt(.008)); near(ratio->GetErrorYhigh(0),sqrt(.007696));
       auto* difference=graph(file,"Rout2_minus_Rside2_Drho_kT_3p0_syserr");
       near(difference->GetPointY(0),-9.); near(difference->GetPointY(1),0.);
-      near(difference->GetErrorYlow(0),hypot(8.*.2,10.*.5));
-      near(difference->GetErrorYhigh(0),hypot(8.*.3,10.*.4));
+      near(difference->GetErrorYlow(0),.17);
+      near(difference->GetErrorYhigh(0),.29);
       auto* rms=graph(file,"R_RMS_Drho_kT_3p0_points");
       double r=sqrt(77./3.); near(rms->GetPointY(0),r);
       near(rms->GetErrorYlow(0),sqrt(16.*.01+25.*.09+36.*.25)/(3.*r));
@@ -170,6 +179,7 @@ int main(int argc,char** argv) {
     {
       TFile file((directory/"results/comparison_FFT.root").c_str());
       require(file.Get<TParameter<int>>("comparison_missing_drho_baseline")->GetVal()==1,"Missing baseline errors not marked");
+      require(graph(file,"Rout2_minus_Rside2_Drho_kT_3p0_syserr")->GetN()==0,"Legacy summary fabricated a difference band");
       auto* g=graph(file,"R_out_Drho_kT_3p0_points"); near(g->GetErrorYhigh(0),0.);
       ifstream csv(directory/"results/comparison_FFT.csv"); string content((istreambuf_iterator<char>(csv)),{});
       require(content.find(",0,nan,nan,")!=string::npos,"Missing baseline errors presented as measured zeros");

@@ -168,20 +168,22 @@ void drawPanels(vector<Panel>& panels, TString name, TString heading, const char
     canvas.cd();
     auto* pad=new TPad(Form("panel_%d",p),"",double(p)/n,0.,double(p+1)/n,1.);
     pad->Draw(); pad->cd();
-    pad->SetLeftMargin(p==0 ? .17 : 0.); pad->SetRightMargin(p==n-1 ? .045 : 0.);
-    pad->SetBottomMargin(.16); pad->SetTopMargin(.045); pad->SetTicks(1,1); pad->SetLogx(energyAxis);
+    pad->SetLeftMargin(p==0 ? (n==3 ? .22 : .17) : 0.); pad->SetRightMargin(p==n-1 ? .045 : 0.);
+    pad->SetBottomMargin(n==3 ? .19 : .16); pad->SetTopMargin(.045); pad->SetTicks(1,1); pad->SetLogx(energyAxis);
     auto* frame=pad->DrawFrame(xmin,ymin,xmax,ymax);
     frame->SetName(Form("frame_%d",p));
     frame->SetTitle(Form(";%s;%s",xTitle,p==0 ? panels[p].yTitle.Data() : ""));
     for(auto* axis : {frame->GetXaxis(),frame->GetYaxis()}) {
       axis->SetTitleFont(43); axis->SetLabelFont(43);
-      axis->SetTitleSize(27); axis->SetLabelSize(n==3 ? 20 : 23); axis->SetTitleOffset(1.25);
+      axis->SetTitleSize(n==3 ? 40 : 27); axis->SetLabelSize(n==3 ? 33 : 23); axis->SetTitleOffset(1.25);
     }
-    frame->GetYaxis()->SetTitleOffset(n==3 ? 1.45 : 1.25);
+    frame->GetYaxis()->SetTitleOffset(n==3 ? 1.15 : 1.25);
     if(drawSTAR) frame->GetYaxis()->CenterTitle();
     if(p>0) frame->GetYaxis()->SetLabelSize(0.);
     if(!energyAxis) frame->GetXaxis()->SetNdivisions(505);
     if(energyAxis) { frame->GetXaxis()->SetMoreLogLabels(); frame->GetXaxis()->SetNoExponent(); }
+    if(energyAxis && n==3)
+      for(int tick : {4,6,8,9}) frame->GetXaxis()->ChangeLabelByValue(tick,-1,0.);
     if(energyAxis && p<n-1) {
       double decade=pow(10.,floor(log10(xmax)));
       frame->GetXaxis()->ChangeLabelByValue(floor(xmax/decade)*decade,-1,0.);
@@ -208,13 +210,13 @@ void drawPanels(vector<Panel>& panels, TString name, TString heading, const char
       legend->SetFillColor(kWhite); legend->SetFillStyle(1001); legend->SetBorderSize(1);
       legend->SetLineColor(kGray+1); legend->SetLineWidth(1); legend->SetTextFont(43); legend->SetTextSize(n==1 ? 20 : 17);
       legend->SetNColumns(2);
-      if(grouped) legend->SetHeader("m_{T} [MeV/c^{2}]");
+      if(grouped) legend->SetHeader("m_{T} [GeV/c^{2}]");
       for(auto& series : panels[p].series) if(series.points.GetN()>0) {
         TString entry=methodLabels[series.method];
         if(grouped) {
-          double low=1000.*sqrt(ktbins[series.kt]*ktbins[series.kt]+Mass2_pi);
-          double high=1000.*sqrt(ktbins[series.kt+1]*ktbins[series.kt+1]+Mass2_pi);
-          entry=Form("%s, %.0f#minus%.0f",series.method==0 ? "D(#rho)" : "FFT",low,high);
+          double low=sqrt(ktbins[series.kt]*ktbins[series.kt]+Mass2_pi);
+          double high=sqrt(ktbins[series.kt+1]*ktbins[series.kt+1]+Mass2_pi);
+          entry=Form("%s, %.3f#minus%.3f",series.method==0 ? "D(#rho)" : "FFT",low,high);
         }
         legend->AddEntry(&series.band,entry,"lfp");
       }
@@ -306,9 +308,22 @@ int main(int argc,char** argv)
         }
       }
     }
-    for(int m=0; m<2; ++m) for(int kt=0; kt<NKT; ++kt) {
-      Point radii[]={d.points[m][1][kt],d.points[m][2][kt],d.points[m][3][kt]};
-      for(int q=4; q<=6; ++q) d.points[m][q][kt]=derive(radii,q);
+    for(int m=0; m<2; ++m) {
+      TFile& file=m==0 ? drho : fft;
+      auto* difference=file.Get<TGraphAsymmErrors>("Rout2_minus_Rside2_syserr_"+energy+(m==0 ? "" : "_FFT"));
+      if(!difference) cerr << energy << ", " << methods[m] << ": rebuild the final summary for the paired squared-radius difference band.\n";
+      for(int kt=0; kt<NKT; ++kt) {
+        Point radii[]={d.points[m][1][kt],d.points[m][2][kt],d.points[m][3][kt]};
+        for(int q=4; q<=5; ++q) d.points[m][q][kt]=derive(radii,q);
+        int i=findPoint(difference,sqrt(kT_center[kt]*kT_center[kt]+Mass2_pi));
+        if(!validErrors(difference,i)) continue;
+        Point point=derive(radii,6); // baseline errors from the reported radii
+        if(!point.valid) continue;
+        point.value=difference->GetPointY(i);
+        point.sysDown=difference->GetErrorYlow(i);
+        point.sysUp=difference->GetErrorYhigh(i);
+        d.points[m][6][kt]=point;
+      }
     }
     bool common=false;
     for(int q=0; q<4; ++q) for(int kt=0; kt<NKT; ++kt)
@@ -321,7 +336,7 @@ int main(int argc,char** argv)
   if(missingStat) cerr << "Some D(rho) baseline errors are unavailable and recorded as nan in the CSV.\n";
   cout << "Plot display: connected systematic bands; baseline bars " << (showStatErrors ? "shown" : "hidden")
        << "; stored graph errors and CSV values are retained.\n"
-       << "Derived uncertainties use independent-radius propagation. Normalization overlays use the original source/correlation fit amplitudes.\n";
+       << "Squared-radius difference bands use paired systematic variations. Other derived errors use marginal radius errors. Normalization overlays use the original source/correlation fit amplitudes.\n";
   cout << "STAR alpha trend " << (comparewithSTAR ? "enabled: " : "disabled: ") << starAlphaTrendFormula << "; sqrt(sNN) in GeV.\n";
   for(TString folder : {TString(gSystem->DirName(outputName)),plotDir})
     if(gSystem->AccessPathName(folder) && gSystem->mkdir(folder,true)!=0) { cerr << "Cannot create " << folder << endl; return 1; }
@@ -383,7 +398,7 @@ int main(int argc,char** argv)
     data.front().energy/1.15,data.back().energy*1.15,true,plotDir);
   TNamed("comparison_drho_input",drhoName.Data()).Write(); TNamed("comparison_fft_input",fftName.Data()).Write();
   TNamed("comparison_derived_convention","R_RMS=sqrt((Rout^2+Rside^2+Rlong^2)/3), computed from each method's reported radii; ratio=Rout/Rside; difference=Rout^2-Rside^2; no kT averaging").Write();
-  TNamed("comparison_error_convention","Baseline bars and systematic bands kept separate; derived errors use first-order propagation without radius covariances, swapping asymmetric up/down errors for negative derivatives; missing baseline errors are nan in CSV").Write();
+  TNamed("comparison_error_convention","Baseline bars and systematic bands kept separate; squared-radius difference bands use paired systematic variations; other derived errors use first-order propagation without radius covariances, swapping asymmetric up/down errors for negative derivatives; missing baseline errors are nan in CSV").Write();
   TNamed("comparison_normalizations","Source-fit N and correlation-fit lambda are overlaid as lambda*; input amplitudes and their errors are used directly").Write();
   TNamed("comparison_baseline_convention","D(rho): existing final-plotter baseline spreads; FFT: residual-rescaled fit errors; these error estimates have different meanings").Write();
   TParameter<int>("comparison_missing_drho_baseline",missingStat).Write();

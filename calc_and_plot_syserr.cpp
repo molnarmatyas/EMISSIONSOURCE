@@ -7,6 +7,7 @@
 // Do not forget that the point markers here should be almost the same size as the lines connecting them; the uncertainty bars should be filled areas instead of normal error bars
 
 #include "header_for_all_emissionsource.h"
+#include "radius_systematics.h"
 #include <TFile.h>
 #include <TGraphAsymmErrors.h>
 #include <TCanvas.h>
@@ -1012,10 +1013,10 @@ int calc_and_plot_syserr(int energy_to_plot=-1)
         h_mt << "[" << energies[ienergy] << " GeV]";
         csv_lines.push_back(h_mt.str());
         
-        // compute mT center and neighbor differences in MeV
-        double default_mt_mev = mtbin_centers[2] * 1000.0;
-        double upper_diff_mev = (mtbin_centers[3] - mtbin_centers[2]) * 1000.0;
-        double lower_diff_mev = (mtbin_centers[2] - mtbin_centers[1]) * 1000.0;
+        // compute mT center and neighbor differences in GeV/c^2
+        double default_mt_gev = mtbin_centers[2];
+        double upper_diff_gev = (mtbin_centers[3] - mtbin_centers[2]);
+        double lower_diff_gev = (mtbin_centers[2] - mtbin_centers[1]);
         double mt_pct_up = 0.0, mt_pct_dn = 0.0;
         TGraphAsymmErrors* gdef_mt = alpha_default[ienergy];
         if(gdef_mt && gdef_mt->GetN() > 2){
@@ -1031,9 +1032,9 @@ int calc_and_plot_syserr(int energy_to_plot=-1)
         
         // Subheader with m_T details
         std::ostringstream mtsub;
-        mtsub << "m_T choice (m_T=" << std::fixed << std::setprecision(0) << default_mt_mev
-              << " MeV +" << std::fixed << std::setprecision(0) << upper_diff_mev
-              << "/-" << std::fixed << std::setprecision(0) << lower_diff_mev << " MeV)";
+        mtsub << "m_T choice (m_T=" << std::fixed << std::setprecision(3) << default_mt_gev
+              << " GeV/c^2 +" << std::fixed << std::setprecision(3) << upper_diff_gev
+              << "/-" << std::fixed << std::setprecision(3) << lower_diff_gev << " GeV/c^2)";
         csv_lines.push_back(mtsub.str());
         
         // Data line with energy and percentages
@@ -1354,7 +1355,7 @@ int calc_and_plot_syserr(int energy_to_plot=-1)
     TPad* pads3d[3] = {nullptr, nullptr, nullptr};
     const double pad_x1[3] = {0.0, 1.0/3.0, 2.0/3.0};
     const double pad_x2[3] = {1.0/3.0, 2.0/3.0, 1.0};
-    const double pad_left_margins[3] = {0.18, 0.0, 0.0};
+    const double pad_left_margins[3] = {0.22, 0.0, 0.0};
     const double pad_right_margins[3] = {0.0, 0.0, 0.06};
     const double pad_bottom_margin = 0.18;
     const double pad_top_margin = 0.07;
@@ -1396,8 +1397,14 @@ int calc_and_plot_syserr(int energy_to_plot=-1)
         frame->GetXaxis()->SetTitle("m_{T} [GeV/c^{2}]");
         frame->GetYaxis()->SetTitle((iparam==0) ? "R_{out,side,long} [fm]" : "");
         style_frame_axes(frame);
+        for(auto* axis : {frame->GetXaxis(), frame->GetYaxis()}) {
+            axis->SetTitleFont(43); axis->SetLabelFont(43);
+            axis->SetTitleSize(58); axis->SetLabelSize(47);
+        }
+        frame->GetXaxis()->SetNdivisions(505);
         if(iparam>0)
         {
+            frame->GetXaxis()->ChangeLabel(1,-1,0.);
             frame->GetYaxis()->SetLabelSize(0.0);
             frame->GetYaxis()->SetTitleSize(0.0);
         }
@@ -1752,8 +1759,8 @@ int calc_and_plot_syserr(int energy_to_plot=-1)
 
                 g_ikt_overlay.push_back(g_ikt);
                 double mt_edge_dn = sqrt(ktbins[ikt]*ktbins[ikt] + Mass2_pi); double mt_edge_up = sqrt(ktbins[ikt+1]*ktbins[ikt+1] + Mass2_pi);
-                g_ikt_overlay_labels.push_back(Form("m_{T} = %.0f#minus%.0f MeV", mt_edge_dn*1000.0, mt_edge_up*1000.0));
-                write_graph_table(graph_txt, g_ikt, Form("sqrtS_overlay_%s_ikt%d_mT=%.0f-%.0fMeV", levy_params[iparam], ikt, mt_edge_dn*1000.0, mt_edge_up*1000.0), "sqrtSNN_GeV");
+                g_ikt_overlay_labels.push_back(Form("m_{T} = %.3f#minus%.3f GeV/c^{2}", mt_edge_dn, mt_edge_up));
+                write_graph_table(graph_txt, g_ikt, Form("sqrtS_overlay_%s_ikt%d_mT=%.3f-%.3fGeV_c2", levy_params[iparam], ikt, mt_edge_dn, mt_edge_up), "sqrtSNN_GeV");
             }
         }
         
@@ -1946,6 +1953,9 @@ int calc_and_plot_syserr(int energy_to_plot=-1)
         frame_overlay->GetXaxis()->SetTitle("#sqrt{s_{NN}} [GeV]");
         frame_overlay->GetYaxis()->SetTitle("R [fm]");
         style_frame_axes(frame_overlay);
+        for(auto* axis : {frame_overlay->GetXaxis(), frame_overlay->GetYaxis()}) {
+            axis->SetTitleSize(.070); axis->SetLabelSize(.058);
+        }
 
         int cols[] = {kBlack, kRed+1, kBlue+1, kGreen+2};
         const char* labels[] = {"#LT#kern[-0.1]{R}#GT = #sqrt{(R_{out}^{2} + R_{side}^{2} + R_{long}^{2})/3}", "R_{out}", "R_{side}", "R_{long}"};
@@ -1992,7 +2002,7 @@ int calc_and_plot_syserr(int energy_to_plot=-1)
             lat.SetNDC();
             lat.SetTextSize(kAnnotTextSize);
             double mt_edge_dn = sqrt(ktbins[ikt]*ktbins[ikt] + Mass2_pi); double mt_edge_up = sqrt(ktbins[ikt+1]*ktbins[ikt+1] + Mass2_pi);
-            lat.DrawLatex(frame_to_ndc_x(0.03), frame_to_ndc_y(0.95), Form("UrQMD Au+Au, #kern[-0.3]{#pi^{#pm}#pi^{#pm}}, m_{T} = %.0f#minus%.0f MeV", mt_edge_dn*1000.0, mt_edge_up*1000.0));
+            lat.DrawLatex(frame_to_ndc_x(0.03), frame_to_ndc_y(0.95), Form("UrQMD Au+Au, #kern[-0.3]{#pi^{#pm}#pi^{#pm}}, m_{T} = %.3f#minus%.3f GeV/c^{2}", mt_edge_dn, mt_edge_up));
         }
 
         save_canvas_publication(can_overlay, Form("figs/syserr/sqrtS_overlay_R_osl_and_Ravg_ikt%d", ikt));
@@ -2095,10 +2105,47 @@ int calc_and_plot_syserr(int energy_to_plot=-1)
         return fabs(ratio) * sqrt(pow(dRout / Rout, 2) + pow(dRside / Rside, 2));
     };
 
-    auto propagate_diff2_err = [](double Rout, double Rside, double dRout, double dRside) -> double
-    {
-        if(!std::isfinite(Rout) || !std::isfinite(Rside) || !std::isfinite(dRout) || !std::isfinite(dRside)) return 0.;
-        return sqrt(pow(2.0 * Rout * dRout, 2) + pow(2.0 * Rside * dRside, 2));
+    // For an mT average (ikt < 0), average each radius within its variation first.
+    auto paired_difference = [&](int ie, int ikt, bool include_mt_choice,
+                                 double& value, double& down, double& up) {
+        auto difference = [](TGraphAsymmErrors* out, TGraphAsymmErrors* side, int bin) {
+            if(!out || !side) return std::numeric_limits<double>::quiet_NaN();
+            int first = bin < 0 ? 0 : bin, last = bin < 0 ? NKT : bin+1;
+            double ro = 0., rs = 0.;
+            for(int k=first; k<last; ++k) {
+                if(k>=out->GetN() || k>=side->GetN() ||
+                   !(out->GetPointY(k)>0.) || !(side->GetPointY(k)>0.))
+                    return std::numeric_limits<double>::quiet_NaN();
+                ro += out->GetPointY(k);
+                rs += side->GetPointY(k);
+            }
+            ro /= last-first;
+            rs /= last-first;
+            return ro*ro-rs*rs;
+        };
+        std::array<double,7> values = {
+            difference(R_out_default[ie], R_side_default[ie], ikt),
+            difference(R_out_qlcms[ie][1], R_side_qlcms[ie][1], ikt),
+            difference(R_out_qlcms[ie][2], R_side_qlcms[ie][2], ikt),
+            difference(R_out_rhofitmax[ie][1], R_side_rhofitmax[ie][1], ikt),
+            difference(R_out_rhofitmax[ie][2], R_side_rhofitmax[ie][2], ikt),
+            difference(R_out_nevtavg[ie][1], R_side_nevtavg[ie][1], ikt),
+            difference(R_out_nevtavg[ie][2], R_side_nevtavg[ie][2], ikt)};
+        for(double v : values) if(!std::isfinite(v)) return false;
+        value = values[0];
+        differenceBand(values, use_larger_same_side_shift, down, up);
+        if(include_mt_choice) {
+            int center = ikt < 0 ? 2 : ikt;
+            double ref = difference(R_out_default[ie], R_side_default[ie], center);
+            for(int j : {center-1, center+1}) if(j>=0 && j<NKT) {
+                double shift = difference(R_out_default[ie], R_side_default[ie], j) - ref;
+                if(std::isfinite(shift)) {
+                    if(shift>0.) up = std::hypot(up,shift);
+                    else down = std::hypot(down,shift);
+                }
+            }
+        }
+        return true;
     };
 
     for(int ider=0; ider<2; ider++)
@@ -2112,55 +2159,32 @@ int calc_and_plot_syserr(int energy_to_plot=-1)
 
         double ymin_both = 1e9, ymax_both = -1e9;
 
-        // Optional mT-averaged trend
-        for(int ie=0; ie<NENERGIES; ie++)
-        {
-            double Rout = avg_R_out[ie];
-            double Rside = avg_R_side[ie];
-            if(!std::isfinite(Rout) || !std::isfinite(Rside) || fabs(Rside) < 1e-12) continue;
-
-            double dRout_up=0., dRout_dn=0., dRside_up=0., dRside_dn=0.;
-            build_total_err_for_3davg(ie, Rout, Rside, dRout_up, dRout_dn, dRside_up, dRside_dn);
-
-            double y = (ider==0) ? (Rout / Rside) : (Rout*Rout - Rside*Rside);
-            double errup = (ider==0) ? propagate_ratio_err(Rout, Rside, dRout_up, dRside_up)
-                                     : propagate_diff2_err(Rout, Rside, dRout_up, dRside_up);
-            double errdn = (ider==0) ? propagate_ratio_err(Rout, Rside, dRout_dn, dRside_dn)
-                                     : propagate_diff2_err(Rout, Rside, dRout_dn, dRside_dn);
-            if(std::isfinite(y))
-            {
-                ymin_both = std::min(ymin_both, y - errdn);
-                ymax_both = std::max(ymax_both, y + errup);
-            }
-        }
-
-        std::vector<int> valid_ikts_overlay;
-        for(int iktsel=0; iktsel<NIKT_SNN_PLOTS; iktsel++)
-        {
-            int ikt = ikt_indices_to_plot[iktsel];
-            if(ikt < 0 || ikt >= NKT) continue;
-            valid_ikts_overlay.push_back(ikt);
-
-            for(int ie=0; ie<NENERGIES; ie++)
-            {
-                double Rout=0., Rside=0.;
-                double dRout_up=0., dRout_dn=0., dRside_up=0., dRside_dn=0.;
-                if(!build_total_err_for_3d_ikt(ie, ikt, Rout, Rside, dRout_up, dRout_dn, dRside_up, dRside_dn)) continue;
-                if(fabs(Rside) < 1e-12) continue;
-
-                double y = (ider==0) ? (Rout / Rside) : (Rout*Rout - Rside*Rside);
-                double errup = (ider==0) ? propagate_ratio_err(Rout, Rside, dRout_up, dRside_up)
-                                         : propagate_diff2_err(Rout, Rside, dRout_up, dRside_up);
-                double errdn = (ider==0) ? propagate_ratio_err(Rout, Rside, dRout_dn, dRside_dn)
-                                         : propagate_diff2_err(Rout, Rside, dRout_dn, dRside_dn);
-
-                if(std::isfinite(y))
-                {
-                    ymin_both = std::min(ymin_both, y - errdn);
-                    ymax_both = std::max(ymax_both, y + errup);
+        auto energy_graph = [&](int ikt) {
+            auto* graph = new TGraphAsymmErrors();
+            for(int ie=0; ie<NENERGIES; ++ie) {
+                double y, down, up;
+                if(ider==1) {
+                    if(!paired_difference(ie,ikt,mtchoice_syst,y,down,up)) continue;
+                } else {
+                    double ro=avg_R_out[ie], rs=avg_R_side[ie], ou, od, su, sd;
+                    if(ikt<0) build_total_err_for_3davg(ie,ro,rs,ou,od,su,sd);
+                    else if(!build_total_err_for_3d_ikt(ie,ikt,ro,rs,ou,od,su,sd)) continue;
+                    if(!(ro>0.) || !(rs>0.)) continue;
+                    y=ro/rs;
+                    down=propagate_ratio_err(ro,rs,od,sd);
+                    up=propagate_ratio_err(ro,rs,ou,su);
                 }
+                int i=graph->GetN();
+                graph->SetPoint(i,x_energy[ie],y);
+                graph->SetPointError(i,xerr_low_s[ie],xerr_high_s[ie],down,up);
+                ymin_both=std::min(ymin_both,y-down);
+                ymax_both=std::max(ymax_both,y+up);
             }
-        }
+            return graph;
+        };
+        auto* g_avg_overlay = plot_mtavg ? energy_graph(-1) : nullptr;
+        std::vector<TGraphAsymmErrors*> g_ikt_overlay;
+        for(int ikt : valid_ikts_overlay) g_ikt_overlay.push_back(energy_graph(ikt));
 
         if(ymin_both > ymax_both)
         {
@@ -2179,28 +2203,7 @@ int calc_and_plot_syserr(int energy_to_plot=-1)
         frame_overlay->GetYaxis()->SetTitle(ytitle_overlay);
         style_frame_axes(frame_overlay);
 
-        TGraphAsymmErrors* g_avg_overlay = nullptr;
-        {
-            double yavg_overlay[NENERGIES] = {0};
-            double yavg_errup_overlay[NENERGIES] = {0};
-            double yavg_errdn_overlay[NENERGIES] = {0};
-            for(int ie=0; ie<NENERGIES; ie++)
-            {
-                double Rout = avg_R_out[ie];
-                double Rside = avg_R_side[ie];
-                if(!std::isfinite(Rout) || !std::isfinite(Rside) || fabs(Rside) < 1e-12) continue;
-
-                double dRout_up=0., dRout_dn=0., dRside_up=0., dRside_dn=0.;
-                build_total_err_for_3davg(ie, Rout, Rside, dRout_up, dRout_dn, dRside_up, dRside_dn);
-
-                yavg_overlay[ie] = (ider==0) ? (Rout / Rside) : (Rout*Rout - Rside*Rside);
-                yavg_errup_overlay[ie] = (ider==0) ? propagate_ratio_err(Rout, Rside, dRout_up, dRside_up)
-                                                   : propagate_diff2_err(Rout, Rside, dRout_up, dRside_up);
-                yavg_errdn_overlay[ie] = (ider==0) ? propagate_ratio_err(Rout, Rside, dRout_dn, dRside_dn)
-                                                   : propagate_diff2_err(Rout, Rside, dRout_dn, dRside_dn);
-            }
-
-            g_avg_overlay = new TGraphAsymmErrors(NENERGIES, x_energy, yavg_overlay, xerr_low_s, xerr_high_s, yavg_errdn_overlay, yavg_errup_overlay);
+        if(g_avg_overlay) {
             int col_avg = kBlue+2;
             int fillcol_avg = TColor::GetColorTransparent(col_avg, 0.35);
             g_avg_overlay->SetFillColor(fillcol_avg);
@@ -2213,7 +2216,6 @@ int calc_and_plot_syserr(int energy_to_plot=-1)
             if(plot_mtavg) g_avg_overlay->Draw("LPX same");
         }
 
-        std::vector<TGraphAsymmErrors*> g_ikt_overlay;
         std::vector<std::string> g_ikt_overlay_labels;
         {
             int ikt_colors[] = {kRed+1, kBlue+1, kGreen+2, kMagenta+1, kOrange+7};
@@ -2221,25 +2223,7 @@ int calc_and_plot_syserr(int energy_to_plot=-1)
             for(size_t ik=0; ik<valid_ikts_overlay.size(); ik++)
             {
                 int ikt = valid_ikts_overlay[ik];
-                double y_overlay[NENERGIES] = {0};
-                double yerrup_overlay[NENERGIES] = {0};
-                double yerrdn_overlay[NENERGIES] = {0};
-
-                for(int ie=0; ie<NENERGIES; ie++)
-                {
-                    double Rout=0., Rside=0.;
-                    double dRout_up=0., dRout_dn=0., dRside_up=0., dRside_dn=0.;
-                    if(!build_total_err_for_3d_ikt(ie, ikt, Rout, Rside, dRout_up, dRout_dn, dRside_up, dRside_dn)) continue;
-                    if(fabs(Rside) < 1e-12) continue;
-
-                    y_overlay[ie] = (ider==0) ? (Rout / Rside) : (Rout*Rout - Rside*Rside);
-                    yerrup_overlay[ie] = (ider==0) ? propagate_ratio_err(Rout, Rside, dRout_up, dRside_up)
-                                                   : propagate_diff2_err(Rout, Rside, dRout_up, dRside_up);
-                    yerrdn_overlay[ie] = (ider==0) ? propagate_ratio_err(Rout, Rside, dRout_dn, dRside_dn)
-                                                   : propagate_diff2_err(Rout, Rside, dRout_dn, dRside_dn);
-                }
-
-                TGraphAsymmErrors* g_ikt = new TGraphAsymmErrors(NENERGIES, x_energy, y_overlay, xerr_low_s, xerr_high_s, yerrdn_overlay, yerrup_overlay);
+                auto* g_ikt = g_ikt_overlay[ik];
                 int col_ikt = ikt_colors[ik % (sizeof(ikt_colors)/sizeof(int))];
                 int fillcol_ikt = TColor::GetColorTransparent(col_ikt, 0.35);
                 g_ikt->SetFillColor(fillcol_ikt);
@@ -2252,11 +2236,10 @@ int calc_and_plot_syserr(int energy_to_plot=-1)
                 g_ikt->SetMarkerColor(col_ikt);
                 g_ikt->Draw("LPX same");
 
-                g_ikt_overlay.push_back(g_ikt);
                 double mt_edge_dn = sqrt(ktbins[ikt]*ktbins[ikt] + Mass2_pi); double mt_edge_up = sqrt(ktbins[ikt+1]*ktbins[ikt+1] + Mass2_pi);
-                g_ikt_overlay_labels.push_back(Form("m_{T} = %.0f#minus%.0f MeV", mt_edge_dn*1000.0, mt_edge_up*1000.0));
+                g_ikt_overlay_labels.push_back(Form("m_{T} = %.3f#minus%.3f GeV/c^{2}", mt_edge_dn, mt_edge_up));
                 const char* der_label = (ider==0) ? "Rout_over_Rside" : "Rout2_minus_Rside2";
-                write_graph_table(graph_txt, g_ikt, Form("sqrtS_derived_%s_ikt%d_mT=%.0f-%.0fMeV", der_label, ikt, mt_edge_dn*1000.0, mt_edge_up*1000.0), "sqrtSNN_GeV");
+                write_graph_table(graph_txt, g_ikt, Form("sqrtS_derived_%s_ikt%d_mT=%.3f-%.3fGeV_c2", der_label, ikt, mt_edge_dn, mt_edge_up), "sqrtSNN_GeV");
             }
         }
 
@@ -2305,6 +2288,15 @@ int calc_and_plot_syserr(int energy_to_plot=-1)
             baseline[p]->SetName(Form("%s_stat_%s", names[p], energies[ie]));
             baseline[p]->Write();
         }
+        TGraphAsymmErrors difference;
+        for(int kt=0; kt<NKT; ++kt) {
+            double value, down, up;
+            if(!paired_difference(ie,kt,false,value,down,up)) continue;
+            int i=difference.GetN();
+            difference.SetPoint(i,mtbin_centers[kt],value);
+            difference.SetPointError(i,0.,0.,down,up);
+        }
+        difference.Write(Form("Rout2_minus_Rside2_syserr_%s",energies[ie]));
         if(alpha_syserr[ie]) { alpha_syserr[ie]->SetName(Form("alpha_syserr_%s", energies[ie])); alpha_syserr[ie]->Write(); }
         if(R_syserr[ie]) { R_syserr[ie]->SetName(Form("R_syserr_%s", energies[ie])); R_syserr[ie]->Write(); }
         if(N_syserr[ie]) { N_syserr[ie]->SetName(Form("N_syserr_%s", energies[ie])); N_syserr[ie]->Write(); }

@@ -96,6 +96,13 @@ int main(int argc,char** argv) {
       TFile result((directory/"results/summary_FFT.root").c_str());
       require(result.Get<TParameter<int>>("fft_systematics_complete")->GetVal()==1,"Complete systematics marked incomplete");
       require(result.Get<TParameter<int>>("fft_systematics_points")->GetVal()==2*NKT,"Energy/kT points merged or lost");
+      auto* diff=result.Get<TGraphAsymmErrors>("Rout2_minus_Rside2_syserr_3p0_FFT");
+      require(diff && diff->GetN()==NKT,"Missing paired difference");
+      // Both radii move by the same shift. The shift squared cancels exactly.
+      double slope=2.*(truth[1]-truth[2]);
+      near(diff->GetPointY(0),truth[1]*truth[1]-truth[2]*truth[2]);
+      near(diff->GetErrorYlow(0),std::abs(slope)*std::sqrt(slope<0. ? .17 : .29));
+      near(diff->GetErrorYhigh(0),std::abs(slope)*std::sqrt(slope<0. ? .29 : .17));
       for(int p=0; p<5; ++p) {
         auto* stat=result.Get<TGraphAsymmErrors>(Form("%s_stat_3p0_FFT",names[p]));
         auto* syst=result.Get<TGraphAsymmErrors>(Form("%s_syserr_3p0_FFT",names[p]));

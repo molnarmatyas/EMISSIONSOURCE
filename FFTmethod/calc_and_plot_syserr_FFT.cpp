@@ -1,5 +1,6 @@
 // Seven fits per energy: baseline, qLCMS x2, fit range x2, source binning x2.
 #include "fft_common.h"
+#include "../radius_systematics.h"
 #include <TGraphAsymmErrors.h>
 #include <TCanvas.h>
 #include <TPad.h>
@@ -96,18 +97,6 @@ bool readFit(TString filename, TString energy, int cut, int range, int grid, Fit
     }
   }
   return true;
-}
-
-void systematicShift(double center, double first, double second, double& down, double& up)
-{
-  double a=first-center, b=second-center;
-  down=up=0.;
-  if((a>=0 && b>=0) || (a<0 && b<0)) {
-    double shift=use_larger_same_side_shift ? (abs(a)>=abs(b) ? a : b) : 0.5*(a+b);
-    if(shift>=0) up=shift; else down=-shift;
-  } else {
-    up=max(a,b); down=-min(a,b);
-  }
 }
 
 // ROOT objects and the text table share names, units and the up/down convention.
@@ -213,20 +202,21 @@ void drawRadii(const vector<TGraphAsymmErrors*> stat[3], const vector<TGraphAsym
     canvas.cd();
     auto* pad=new TPad(Form("radius_panel_%d",p),"",double(p)/3.,0.,double(p+1)/3.,1.);
     pad->Draw(); pad->cd(); pad->SetTicks(1,1); pad->SetLogx(logx);
-    pad->SetLeftMargin(p==0 ? .17 : 0.); pad->SetRightMargin(p==2 ? .045 : 0.);
-    pad->SetBottomMargin(.14); pad->SetTopMargin(.035);
+    pad->SetLeftMargin(p==0 ? .22 : 0.); pad->SetRightMargin(p==2 ? .045 : 0.);
+    pad->SetBottomMargin(.17); pad->SetTopMargin(.035);
     auto* frame=pad->DrawFrame(logx ? xmin/1.15 : xmin-dx,ymin-.12*span,
                                logx ? xmax*1.15 : xmax+dx,ymax+.36*span);
     frame->SetTitle(Form(";%s;%s",logx ? "#sqrt{s_{NN}} [GeV]" : "m_{T} [GeV/c^{2}]",p==0 ? "R [fm]" : ""));
     for(auto* axis : {frame->GetXaxis(),frame->GetYaxis()}) {
       axis->SetTitleFont(43); axis->SetLabelFont(43);
-      axis->SetTitleSize(27); axis->SetLabelSize(23); axis->SetTitleOffset(1.1);
+      axis->SetTitleSize(40); axis->SetLabelSize(33); axis->SetTitleOffset(1.05);
     }
-    frame->GetYaxis()->SetTitleOffset(1.6);
+    frame->GetYaxis()->SetTitleOffset(1.2);
     frame->GetXaxis()->SetNdivisions(505);
     if(!logx && p>0) frame->GetXaxis()->ChangeLabel(1,-1,0.);
     if(logx) {
       frame->GetXaxis()->SetMoreLogLabels(); frame->GetXaxis()->SetNoExponent();
+      for(int tick : {4,6,8,9}) frame->GetXaxis()->ChangeLabelByValue(tick,-1,0.);
       double limit=xmax*1.15,step=pow(10.,floor(log10(limit)));
       if(p<2) frame->GetXaxis()->ChangeLabelByValue(floor(limit/step)*step,-1,0.);
     }
@@ -335,6 +325,7 @@ int main(int argc, char** argv)
         (data[v].events!=data[0].events || data[v].centrality!=data[0].centrality)) {
       cerr << "Event count/centrality differs in " << files[v] << endl; loaded[v]=false;
     }
+    TGraphAsymmErrors difference;
     TGraphAsymmErrors stat[NPAR], syst[NPAR], total[NPAR], contribution[NSYST][NPAR], relative[NSYST][NPAR];
     for(int kt=0; kt<NKT; ++kt) {
       bool ready=true;
@@ -342,7 +333,19 @@ int main(int argc, char** argv)
       double mt=sqrt(kT_center[kt]*kT_center[kt]+Mass2_pi);
       double xlow=mt-sqrt(ktbins[kt]*ktbins[kt]+Mass2_pi), xhigh=sqrt(ktbins[kt+1]*ktbins[kt+1]+Mass2_pi)-mt;
       if(!ready) { incomplete=true; cerr << energy << ", kT bin " << kt << ": missing/invalid systematic fit; omitted.\n"; }
-      else ++accepted;
+      else {
+        ++accepted;
+        std::array<double, NVAR> values;
+        for(int v=0; v<NVAR; ++v) {
+          double out=data[v].value[kt][1], side=data[v].value[kt][2];
+          values[v]=out*out-side*side;
+        }
+        double down, up;
+        differenceBand(values,use_larger_same_side_shift,down,up);
+        int i=difference.GetN();
+        difference.SetPoint(i,mt,values[0]);
+        difference.SetPointError(i,xlow,xhigh,down,up);
+      }
       for(int p=0; p<NPAR; ++p) {
         double numbers[13]; fill(numbers,numbers+13,numeric_limits<double>::quiet_NaN());
         if(ready) {
@@ -350,7 +353,7 @@ int main(int argc, char** argv)
           int point=stat[p].GetN();
           for(int s=0; s<NSYST; ++s) {
             double down,up;
-            systematicShift(value,data[1+2*s].value[kt][p],data[2+2*s].value[kt][p],down,up);
+            systematicShift(value,data[1+2*s].value[kt][p],data[2+2*s].value[kt][p],use_larger_same_side_shift,down,up);
             down2+=down*down; up2+=up*up;
             contribution[s][p].SetPoint(point,mt,value); contribution[s][p].SetPointError(point,xlow,xhigh,down,up);
             if(abs(value)>1.e-12) {
@@ -378,6 +381,7 @@ int main(int argc, char** argv)
     double percentDown[NSYST+1][NPAR]={}, percentUp[NSYST+1][NPAR]={};
     int percentCount[NPAR]={};
     output.cd();
+    difference.Write("Rout2_minus_Rside2_syserr_"+energy+"_FFT");
     for(int p=0; p<NPAR; ++p) {
       writeGraph(stat[p],Form("%s_stat_%s_FFT",parameters[p],energy.Data()),p,graphText);
       writeGraph(syst[p],Form("%s_syserr_%s_FFT",parameters[p],energy.Data()),p,graphText);
@@ -397,7 +401,7 @@ int main(int argc, char** argv)
         drawPlot({&stat[p]},{&syst[p]},{"FFT C(q)"},heading,"m_{T} [GeV/c^{2}]",titles[p],folder+"/mT_"+parameters[p]+"_FFT");
       drawPlot({&relative[0][p],&relative[1][p],&relative[2][p]},
                {&relative[0][p],&relative[1][p],&relative[2][p]},
-               {"Analysis q_{LCMS}","Fit range","FFT binning"},heading+"; "+titles[p],"m_{T} [GeV/c^{2}]","Relative systematic shift [%]",
+               {"Analysis Q_{LCMS}","Fit range","FFT binning"},heading+"; "+titles[p],"m_{T} [GeV/c^{2}]","Relative systematic shift [%]",
                folder+"/contributions_"+parameters[p]+"_FFT",false,false);
       // Older D(rho) outputs store systematic bands, but no statistical bars.
       if(drho && p!=0) {
@@ -463,9 +467,9 @@ int main(int argc, char** argv)
         energyStat[p].push_back((TGraphAsymmErrors*)stat.Clone());
         energySyst[p].push_back((TGraphAsymmErrors*)syst.Clone());
         if(p==0) {
-          double low=1000.*sqrt(ktbins[kt]*ktbins[kt]+Mass2_pi);
-          double high=1000.*sqrt(ktbins[kt+1]*ktbins[kt+1]+Mass2_pi);
-          mtLabels.push_back(Form("m_{T} = %.0f#minus%.0f MeV/c^{2}",low,high));
+          double low=sqrt(ktbins[kt]*ktbins[kt]+Mass2_pi);
+          double high=sqrt(ktbins[kt+1]*ktbins[kt+1]+Mass2_pi);
+          mtLabels.push_back(Form("m_{T} = %.3f#minus%.3f GeV/c^{2}",low,high));
         }
       }
     }

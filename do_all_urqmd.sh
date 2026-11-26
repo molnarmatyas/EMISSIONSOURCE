@@ -4,11 +4,11 @@
 # time ./do_all_urqmd.sh 3 &> logdoall.log &
 
 # Run ./do_all_urqmd.sh [MAXJOBS [ENERGY ...]]; select stages and method here.
-FFTmethod=false # selects FFT + C(q) fits or direct D(rho) fits of the same pair trees
+FFTmethod=true # selects FFT + C(q) fits or direct D(rho) fits of the same pair trees
 do_conversion=false # whether to convert from .f19 to root tree files
 do_analysis=false
 do_transform=false # FFT only; false reuses C(q) files already in analysed/
-do_fitting=true # fit C(q) in FFT mode, otherwise run the original Levy fits
+do_fitting=false # fit C(q) in FFT mode, otherwise run the original Levy fits
 FFT_systematics=true # FFT: all three qLCMS cuts, two fit-range and two grid variations
 do_final_plots=true # FFT: combine systematics and draw the final parameter plots
 do_comparison=true # both methods: compare final outputs if both ROOT files exist

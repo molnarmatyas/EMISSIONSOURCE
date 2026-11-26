@@ -22,7 +22,7 @@ transform_fft.exe: transform_fft.cc fft_common.h ../pair_source_tree.h ../urqmd_
 CqFit.exe: CqFit.cpp fft_common.h ../urqmd_kt.h ../header_for_all_emissionsource.h FORCE
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++17 $< -o $@ $(ROOT_LIBS) -lMinuit2
 
-calc_and_plot_syserr_FFT.exe: calc_and_plot_syserr_FFT.cpp fft_common.h ../header_for_all_emissionsource.h FORCE
+calc_and_plot_syserr_FFT.exe: calc_and_plot_syserr_FFT.cpp fft_common.h ../radius_systematics.h ../header_for_all_emissionsource.h FORCE
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++17 $< -o $@ $(ROOT_LIBS)
 
 compare_methods.exe: compare_methods.cpp fft_common.h ../header_for_all_emissionsource.h FORCE

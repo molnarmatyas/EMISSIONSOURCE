@@ -45,7 +45,18 @@ double AltChi2(const double* par)
 }
 
 // Central-axis slices of the same 3D data/model used in the fit.
-bool plotCqFit(TH3* cq, TF3& fit, int kt, double errorScale, double rawChi2Ndf, bool valid, bool atLimit,
+// Report one significant uncertainty digit, rounding the estimate to the same place.
+TString fitEstimate(double value, double error)
+{
+  if (!(error > 0.) || !isfinite(error)) return Form("%g", value);
+  double step = pow(10., floor(log10(error)));
+  double rounded = round(error / step) * step;
+  step = pow(10., floor(log10(rounded)));
+  int digits = max(0, -int(round(log10(step))));
+  return Form("%.*f #pm %.*f", digits, round(value / step) * step, digits, rounded);
+}
+
+bool plotCqFit(TH3* cq, TF3& fit, int kt, double errorScale, bool valid,
                TFile* input, const TString& plotName)
 {
   TString folder = gSystem->DirName(plotName);
@@ -62,7 +73,7 @@ bool plotCqFit(TH3* cq, TF3& fit, int kt, double errorScale, double rawChi2Ndf, 
 
   TGraphErrors data[3];
   TGraph fullCurve[3], fittedCurve[3];
-  double ymin = 0.75, ymax = 2.25;
+  double ymin = 0.75, ymax = 2.45; // leave room above the peak for the radius in each panel
   for(int d = 0; d < 3; ++d) {
     data[d].SetName(Form("Cq_slice_%s_FFT", directions[d]));
     data[d].SetTitle(Form(";%s;%s", axisTitles[d], d == 0 ? "C(q)" : ""));
@@ -129,27 +140,22 @@ bool plotCqFit(TH3* cq, TF3& fit, int kt, double errorScale, double rawChi2Ndf, 
     if(d == 0) {
       text.DrawLatex(left,0.925,"UrQMD, ^{197}Au+^{197}Au");
       text.DrawLatex(left,0.88,sample);
-      text.DrawLatex(left,0.72,Form("#alpha = %.3f #pm %.2g", fit.GetParameter(4),fit.GetParError(4)));
-      text.DrawLatex(left,0.66,Form("#lambda^{*} = %.3f #pm %.2g", fit.GetParameter(0),fit.GetParError(0)));
-      text.DrawLatex(left,0.60,Form("#chi^{2}_{sc}/NDF = %.2f", fit.GetChisquare()/fit.GetNDF()));
+      text.DrawLatex(left,0.72,"#alpha = " + fitEstimate(fit.GetParameter(4),fit.GetParError(4)));
+      double lambda = fit.GetParameter(0);
+      TString intercept = (1. - lambda < 1.e-4) ? "1 (upper fit bound)" :
+                          (lambda < 1.e-4) ? "0 (lower fit bound)" : fitEstimate(lambda,fit.GetParError(0));
+      text.DrawLatex(left,0.66,"#lambda* = " + intercept);
     } else if(d == 1) {
       text.DrawLatex(left,0.935,"Like-sign #pi#pi, event averaged");
       if(kt >= 0 && kt < NKT)
         text.DrawLatex(left,0.88,Form("%.3f < k_{T} < %.3f GeV/c", ktbins[kt],ktbins[kt+1]));
-      text.DrawLatex(left,0.72,Form("#sigma_{C} = %.3g (rescaled)", cq->GetBinError(zero[0],zero[1],zero[2])*errorScale));
-      text.DrawLatex(left,0.66,Form("#chi^{2}_{raw}/NDF = %.2g", rawChi2Ndf));
-      text.DrawLatex(left,0.60,"Scaled by construction");
     } else {
-      text.DrawLatex(left,0.935,Form("Spherical fit: |q| #leq %.2f GeV/c", qmax));
+      text.DrawLatex(left,0.935,Form("Spherical fit, |q| #leq %.2f GeV/c", qmax));
       if(cut && cut->GetVal() >= 0 && cut->GetVal() < 3)
-        text.DrawLatex(left,0.88,Form("Analysis q_{LCMS}: %s", qLCMS_cut[cut->GetVal()]));
-      text.SetTextColor(valid ? kBlack : kRed+1);
-      text.DrawLatex(left,0.72,valid ? "Fit valid" : "INVALID FIT (see fit_results_FFT)");
-      if(atLimit) { text.SetTextColor(kOrange+7); text.DrawLatex(left,0.66,"Parameter at limit"); }
-      text.SetTextColor(kBlack);
-      text.DrawLatex(left,0.60,Form("NDF = %d", fit.GetNDF()));
+        text.DrawLatex(left,0.88,Form("Q_{LCMS}^{2}/m_{T} < %.2f GeV", qLCMS_cut_values[cut->GetVal()]));
+      if(!valid) { text.SetTextColor(kRed+1); text.DrawLatex(left,0.70,"Invalid fit"); text.SetTextColor(kBlack); }
     }
-    text.DrawLatex(left,0.80,Form("R_{%s} = (%.2f #pm %.2g) fm", directions[d],fit.GetParameter(d+1),fit.GetParError(d+1)));
+    text.DrawLatex(left,0.80,Form("R_{%s} = (%s) fm", directions[d],fitEstimate(fit.GetParameter(d+1),fit.GetParError(d+1)).Data()));
     TLegend legend(left,0.205,0.98,0.275);
     legend.SetBorderSize(0); legend.SetFillStyle(0); legend.SetTextFont(43); legend.SetTextSize(25);
     if(d == 0) legend.AddEntry(&data[d],"C(q), UrQMD","pe");
@@ -236,7 +242,7 @@ int main(int argc, char** argv)
   bool valid, atLimit;
   double qmax, chi2, chi2ndf, chi2Raw, chi2ndfRaw, scale, binError, binErrorScaled, residualRMS, edm;
   double par[NPARS], errorsRaw[NPARS], errors[NPARS], covRaw[25], cov[25];
-  TTree results("fit_results_FFT", "3D Levy fits of C(q)");
+  TTree results("fit_results_FFT", "3D Lévy fits of C(q)");
   results.SetDirectory(nullptr);
   results.Branch("histogram", &histogram); results.Branch("kt", &kt);
   results.Branch("status", &status); results.Branch("covariance_status", &covarianceStatus);
@@ -277,6 +283,7 @@ int main(int argc, char** argv)
     }
     qmax = qmaxValues.size() == 1 ? qmaxValues[0] : qmaxValues[kt];
     TH3* hCq = (TH3*)input->Get(name);
+    if(!hCq) { cerr << "Could not read " << name << " from " << inputName << endl; return 1; }
     hCq->SetDirectory(nullptr);
     TAxis* axes[] = {hCq->GetXaxis(), hCq->GetYaxis(), hCq->GetZaxis()};
     for(TAxis* axis : axes)
@@ -314,8 +321,9 @@ int main(int argc, char** argv)
     ROOT::Minuit2::Minuit2Minimizer minimizer(ROOT::Minuit2::kMigrad);
     minimizer.SetFunction(objective);
     minimizer.SetMaxFunctionCalls(100000); minimizer.SetTolerance(1.e-8); minimizer.SetErrorDef(1.);
-    double lambdaStart = max(0.05, min(1.5, hCq->GetBinContent(hCq->FindBin(0.,0.,0.))-1.));
-    minimizer.SetLimitedVariable(0, "lambda", lambdaStart, 0.01, 0., 1.); // FIXME? changed lambdamax from 2. to 1. for physicality
+    double lambdaStart = max(0.05, min(1., hCq->GetBinContent(hCq->FindBin(0.,0.,0.))-1.));
+    //minimizer.SetLimitedVariable(0, "lambda", lambdaStart, 0.01, 0., 2.);
+    minimizer.SetFixedVariable(0, "lambda", 1.); // FIXME? changed lambdamax from 2. to 1. for physicality
     minimizer.SetLimitedVariable(1, "R_out", 4., 0.05, 0.05, 100.);
     minimizer.SetLimitedVariable(2, "R_side", 4., 0.05, 0.05, 100.);
     minimizer.SetLimitedVariable(3, "R_long", 6., 0.05, 0.05, 100.);
@@ -336,7 +344,7 @@ int main(int argc, char** argv)
     chi2ndf = chi2/NDF;
     valid = minimized && hesse && status == 0 && covarianceStatus == 3 && isfinite(chi2ndf);
     atLimit = false;
-    double lower[NPARS] = {0.,0.05,0.05,0.05,0.2}, upper[NPARS] = {2.,100.,100.,100.,2.};
+    double lower[NPARS] = {0.,0.05,0.05,0.05,0.2}, upper[NPARS] = {1.,100.,100.,100.,2.};
     for(int p = 0; p < NPARS; ++p) {
       par[p] = minimizer.X()[p];
       errorsRaw[p] = sqrt(max(0., minimizer.CovMatrix(p,p)*weightRatio2));
@@ -358,7 +366,7 @@ int main(int argc, char** argv)
       -qmax,qmax, -qmax,qmax, -qmax,qmax);
     fit.SetParNames("lambda", "R_out", "R_side", "R_long", "alpha");
     fit.SetParameters(par); fit.SetParErrors(errors); fit.SetNDF(NDF); fit.SetChisquare(chi2); fit.Write();
-    if(makePlots && !plotCqFit(hCq,fit,kt,scale,chi2ndfRaw,valid,atLimit,input,plotFolder + "/" + name + "_FFT")) {
+    if(makePlots && !plotCqFit(hCq,fit,kt,scale,valid,input,plotFolder + "/" + name + "_FFT")) {
       cerr << "Could not save fit plots in " << plotFolder << endl; return 1;
     }
     results.Fill(); fitted.push_back(histogram);
