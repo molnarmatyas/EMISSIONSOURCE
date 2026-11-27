@@ -329,10 +329,13 @@ int main(int argc, char** argv)
     TGraphAsymmErrors stat[NPAR], syst[NPAR], total[NPAR], contribution[NSYST][NPAR], relative[NSYST][NPAR];
     for(int kt=0; kt<NKT; ++kt) {
       bool ready=true;
-      for(int v=0; v<NVAR; ++v) if(!loaded[v] || !data[v].valid[kt]) ready=false;
+      for(int v=0; v<NVAR; ++v) if(!loaded[v] || !data[v].valid[kt]) {
+        cerr << energy << ", kT bin " << kt << ": missing/invalid fit in " << files[v] << '\n';
+        ready=false;
+      }
       double mt=sqrt(kT_center[kt]*kT_center[kt]+Mass2_pi);
       double xlow=mt-sqrt(ktbins[kt]*ktbins[kt]+Mass2_pi), xhigh=sqrt(ktbins[kt+1]*ktbins[kt+1]+Mass2_pi)-mt;
-      if(!ready) { incomplete=true; cerr << energy << ", kT bin " << kt << ": missing/invalid systematic fit; omitted.\n"; }
+      if(!ready) incomplete=true;
       else {
         ++accepted;
         std::array<double, NVAR> values;

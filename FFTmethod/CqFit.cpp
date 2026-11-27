@@ -141,10 +141,7 @@ bool plotCqFit(TH3* cq, TF3& fit, int kt, double errorScale, bool valid,
       text.DrawLatex(left,0.925,"UrQMD, ^{197}Au+^{197}Au");
       text.DrawLatex(left,0.88,sample);
       text.DrawLatex(left,0.72,"#alpha = " + fitEstimate(fit.GetParameter(4),fit.GetParError(4)));
-      double lambda = fit.GetParameter(0);
-      TString intercept = (1. - lambda < 1.e-4) ? "1 (upper fit bound)" :
-                          (lambda < 1.e-4) ? "0 (lower fit bound)" : fitEstimate(lambda,fit.GetParError(0));
-      text.DrawLatex(left,0.66,"#lambda* = " + intercept);
+      text.DrawLatex(left,0.66,"#lambda* = 1 (fixed)");
     } else if(d == 1) {
       text.DrawLatex(left,0.935,"Like-sign #pi#pi, event averaged");
       if(kt >= 0 && kt < NKT)
@@ -313,22 +310,31 @@ int main(int argc, char** argv)
         }
       }
     }
-    npoints = cqValues.size(); NDF = npoints - NPARS;
-    if(NDF <= 0) { cerr << "Too few bins inside the fit sphere.\n"; return 1; }
+    npoints = cqValues.size();
 
-    // Fit lambda, Rout, Rside, Rlong, alpha, as in the original Minuit sketch.
+    // Keep lambda in the five-parameter output, with the intercept fixed at one.
     ROOT::Math::Functor objective(&AltChi2, NPARS);
     ROOT::Minuit2::Minuit2Minimizer minimizer(ROOT::Minuit2::kMigrad);
     minimizer.SetFunction(objective);
     minimizer.SetMaxFunctionCalls(100000); minimizer.SetTolerance(1.e-8); minimizer.SetErrorDef(1.);
-    double lambdaStart = max(0.05, min(1., hCq->GetBinContent(hCq->FindBin(0.,0.,0.))-1.));
-    //minimizer.SetLimitedVariable(0, "lambda", lambdaStart, 0.01, 0., 2.);
-    minimizer.SetFixedVariable(0, "lambda", 1.); // FIXME? changed lambdamax from 2. to 1. for physicality
+    minimizer.SetFixedVariable(0, "lambda", 1.);
     minimizer.SetLimitedVariable(1, "R_out", 4., 0.05, 0.05, 100.);
     minimizer.SetLimitedVariable(2, "R_side", 4., 0.05, 0.05, 100.);
     minimizer.SetLimitedVariable(3, "R_long", 6., 0.05, 0.05, 100.);
     minimizer.SetLimitedVariable(4, "alpha", 1.5, 0.01, 0.2, 2.);
-    bool minimized = minimizer.Minimize(), hesse = minimizer.Hesse();
+    NDF = npoints - minimizer.NFree();
+    if(NDF <= 0) { cerr << "Too few bins inside the fit sphere.\n"; return 1; }
+    bool minimized = minimizer.Minimize();
+    if(!minimized && minimizer.Status() == 3) {
+      // A large sum of squared residuals can reach numerical precision before
+      // the first EDM target. Retry with a target still far below ErrorDef=1.
+      cout << name << ": MIGRAD exceeded its EDM target (" << minimizer.Edm()
+           << "), retrying with strategy 2 and tolerance 1e-5.\n";
+      minimizer.SetStrategy(2);
+      minimizer.SetTolerance(1.e-5);
+      minimized = minimizer.Minimize();
+    }
+    bool hesse = minimizer.Hesse();
     status = minimizer.Status(); covarianceStatus = minimizer.CovMatrixStatus(); edm = minimizer.Edm();
 
     // Uniform input errors have an arbitrary scale. Use the residual variance
@@ -349,7 +355,7 @@ int main(int argc, char** argv)
       par[p] = minimizer.X()[p];
       errorsRaw[p] = sqrt(max(0., minimizer.CovMatrix(p,p)*weightRatio2));
       errors[p] = errorsRaw[p]*scale;
-      if(par[p]-lower[p] < 1.e-4 || upper[p]-par[p] < 1.e-4) atLimit = true;
+      if(!minimizer.IsFixedVariable(p) && (par[p]-lower[p] < 1.e-4 || upper[p]-par[p] < 1.e-4)) atLimit = true;
       if(!isfinite(par[p]) || !isfinite(errors[p])) valid = false;
       for(int q = 0; q < NPARS; ++q) {
         covRaw[p*NPARS+q] = minimizer.CovMatrix(p,q)*weightRatio2;
@@ -365,7 +371,7 @@ int main(int argc, char** argv)
       Form("1+[0]*exp(-pow((x*x*[1]*[1]+y*y*[2]*[2]+z*z*[3]*[3])/(%.17g*%.17g),[4]/2))", fftHbarC,fftHbarC),
       -qmax,qmax, -qmax,qmax, -qmax,qmax);
     fit.SetParNames("lambda", "R_out", "R_side", "R_long", "alpha");
-    fit.SetParameters(par); fit.SetParErrors(errors); fit.SetNDF(NDF); fit.SetChisquare(chi2); fit.Write();
+    fit.SetParameters(par); fit.FixParameter(0, par[0]); fit.SetParErrors(errors); fit.SetNDF(NDF); fit.SetChisquare(chi2); fit.Write();
     if(makePlots && !plotCqFit(hCq,fit,kt,scale,valid,input,plotFolder + "/" + name + "_FFT")) {
       cerr << "Could not save fit plots in " << plotFolder << endl; return 1;
     }
@@ -378,7 +384,8 @@ int main(int argc, char** argv)
       }
     }
     if(!valid) ++failed;
-    cout << name << ": kT bin=" << kt << ", qmax=" << qmax << " GeV/c, status=" << status << ", chi2/ndf=" << chi2ndf
+    cout << name << ": kT bin=" << kt << ", qmax=" << qmax << " GeV/c, valid=" << valid << ", status=" << status
+         << ", covariance_status=" << covarianceStatus << ", EDM=" << edm << ", chi2/ndf=" << chi2ndf
          << " (rescaled by construction), raw=" << chi2ndfRaw << ", sigma_C=" << binErrorScaled << ", residual_RMS=" << residualRMS
          << ", alpha=" << par[4] << ", radii=" << par[1] << ',' << par[2] << ',' << par[3] << endl;
     delete hCq;

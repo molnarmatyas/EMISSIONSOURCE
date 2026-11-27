@@ -129,7 +129,9 @@ The kT index is read from `fft_sources`, including when using
 need an explicit scalar `--qmax`. Each result row records the actual `qmax` used.
 The region is a sphere
 `q_out² + q_side² + q_long² <= qmax²`, including q=0 and both signs.
-The five parameters are **lambda, Rout, Rside, Rlong, alpha**.
+The model fixes **lambda = 1** and fits **Rout, Rside, Rlong and alpha**.
+The result tree and graphs retain lambda as the first parameter with zero fit
+uncertainty. The residual variance uses the number of selected bins minus four.
 The fit output contains five `TGraphAsymmErrors` ready for a final plotter:
 `lambda_vs_KT_FFT`, `R_out_vs_KT_FFT`, `R_side_vs_KT_FFT`, `R_long_vs_KT_FFT`
 and `alpha_vs_KT_FFT`. They use `kT_center` on the x axis, with horizontal errors
@@ -213,8 +215,7 @@ The data are central-axis slices `(q_out,0,0)`, `(0,q_side,0)`, `(0,0,q_long)`.
 The model is solid inside `|q| <= qmax` and dashed outside. The displayed C(q)
 errors use the same `sqrt(chi2_raw/NDF)` scaling as the fit. Annotations show
 the fitted parameters with their residual-rescaled errors rounded to one significant
-digit. At a λ* boundary the panel labels the limit and omits its symmetric
-Hessian error. Fit diagnostics remain in the result tree. Energy, centrality
+digit. The panel labels λ* as fixed. Fit diagnostics remain in the result tree. Energy, centrality
 and the selection on Q²_LCMS/mT come from the input sample and cut setting.
 
 When run from the repository root (as the batch script does), figures go to:
@@ -355,8 +356,18 @@ baseline parameter errors without any further chi-square rescaling. Custom
 
 The calculator matches graph points by kT, not graph point index. A point
 missing from any required variation is omitted from the final graphs and
-marked incomplete in the table. Exit code 2 and `fft_systematics_complete=0`
-in the ROOT file report this. Metadata checks also reject mismatched energies,
+marked incomplete in the table. The log names the affected fit file and kT bin.
+For an invalid fit, check `status`, `covariance_status` and `edm` in
+`fit_results_FFT`. Minuit status 3 means the estimated distance to the minimum
+exceeded its convergence criterion. On that status, the fitter retries MIGRAD
+once from its last parameters with strategy 2 and tolerance `1e-5`. A valid
+result still requires convergence, a successful Hesse calculation and an
+accurate covariance matrix. When updating an analysis that floated
+lambda, rerun all seven fits per energy on the existing C(q) files with
+`do_analysis=false`, `do_transform=false`, `do_fitting=true` and
+`FFT_systematics=true` before combining the variations.
+Exit code 2 and `fft_systematics_complete=0` report incomplete final results.
+Metadata checks also reject mismatched energies,
 centralities, event counts, grids, spatial extents, fit limits, or event subsets.
 Regenerate old C(q)/fit files once with the updated programs to record these
 settings; thereafter fit-only and final-only runs can reuse them.

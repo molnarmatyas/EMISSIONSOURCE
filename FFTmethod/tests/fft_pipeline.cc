@@ -295,6 +295,8 @@ FitResult readFit(const std::string& name, bool requireValid = true) {
     near(result.binError,result.binErrorRaw*result.scale,1.e-14,"Effective uniform bin error");
     auto* function = input.Get<TF3>("fit_Cq_model_FFT");
     if (function) {
+        require(function->GetNumberFreeParameters()==4 && function->GetNDF()==result.ndf,
+                "Saved function lost the fixed intercept or NDF");
         near(function->Eval(.013,.021,-.019), levy(.013,.021,-.019,result.p), 1.e-13, "Saved fit function after reload");
         near(function->GetChisquare(),result.chi2,1.e-9,"Saved function uses rescaled chi-square");
     }
@@ -305,7 +307,7 @@ FitResult readFit(const std::string& name, bool requireValid = true) {
     return result;
 }
 void fitTests() {
-    const std::array<double,5> truth = {{.72,4.2,5.3,6.4,1.35}};
+    const std::array<double,5> truth = {{1.,4.2,5.3,6.4,1.35}};
     Long64_t points = 0;
     for (int sample = 0; sample < 2; ++sample) {
         TFile input((directory / ("model" + std::to_string(sample) + ".root")).c_str(), "RECREATE");
@@ -329,7 +331,10 @@ void fitTests() {
     for(int kt = 0; kt < NKT; ++kt) limits += (kt ? "," : "") + std::string(kt == 2 ? "0.12" : "0.10");
     fit({"model0.root", "--qmax", "0.12"}); fit({"model1.root", "--qmax", limits});
     auto a = readFit("model0_fitresults_FFT.root"), b = readFit("model1_fitresults_FFT.root");
-    require(a.ndf == points-5, "Spherical fit domain or NDF incorrect");
+    require(a.ndf == points-4, "NDF must count only the four free parameters");
+    require(a.p[0]==1. && a.errors[0]==0. && !a.atLimit, "Fixed intercept counted as a fitted boundary");
+    for(int p=0; p<5; ++p)
+        require(a.covariance[p]==0. && a.covariance[5*p]==0., "Fixed intercept has nonzero covariance");
     near(a.ratioRaw,25.*b.ratioRaw,1.e-12,"Raw chi-square tracks arbitrary input-error scale");
     near(a.binError,b.binError,1.e-12,"Effective bin error depends on arbitrary input error");
     {
@@ -374,7 +379,7 @@ void fitTests() {
     std::cout << "PASS spherical Levy fit, recovery, covariance scaling, weight invariance and replacing results/figures\n";
 }
 void qmaxDefaultsTest() {
-    const std::array<double,5> truth = {{.72,4.2,5.3,6.4,1.35}};
+    const std::array<double,5> truth = {{1.,4.2,5.3,6.4,1.35}};
     {
         TFile input((directory / "default_ranges.root").c_str(), "RECREATE");
         std::string correlation;
